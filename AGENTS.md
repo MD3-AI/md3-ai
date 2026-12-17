@@ -18,6 +18,8 @@
 
 ## 팀 및 소유 영역
 
+담당자는 A 오동경, B 이종수다. 공동 작업 순서와 주차별 완료 기준은 [4주 실행 계획](docs/MVP_PLAN.md)을 참고한다.
+
 - A: Vision & ML Engineer — `vision/`, `features/`, `models/`, `analysis/` baseline. 데이터셋, 비전 모델, 추적, 모델 평가, 설명 및 추론 최적화.
 - B: Agent & AI Engineer — `collectors/`, `storage/`, `preprocessing/`, `agents/`, `rag/`, `pipeline/`, `api/`, `frontend/`. Riot/fixture, DB, 동기화, LLM 검증, 서비스.
 - 공동: `schemas/`, `configs/`, 인터페이스·장면 정의·평가 기준·통합 검증. 타 담당 코드/공통 계약에 영향 주는 수정은 먼저 알린다.
