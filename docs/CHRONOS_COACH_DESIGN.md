@@ -192,6 +192,15 @@ chronos-coach/
 
 근거 단일 항목:
 
+<!--
+[합의 필요 #6] 아래 예시의 "frame_time_ms" 이름 바꾸기
+무엇을 정하나: frame_time_ms가 게임 시간인지 영상 시간인지 이름만 보고 알 수 없다.
+              값(1201500)이 observed_at_ms(1199500)보다 뒤라서 더 헷갈린다.
+제안:         영상 시간이면 "video_time_ms"로 바꾼다 (3.1절 "게임 시간과 영상 시간 분리" 원칙).
+지금 상태:    fixture(tests/fixtures/fixture_001_vision_sample.json)는 이미 video_time_ms로 바꿈.
+              이 설계서는 공동 문서라 합의 후 수정한다.
+-->
+
 ```json
 {
   "schema_version": "1.0",

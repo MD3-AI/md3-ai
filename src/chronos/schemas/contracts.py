@@ -5,6 +5,17 @@ runtime validation so offline unit tests run before pydantic>=2 is installed in
 the shared chronos311 environment. Field names and validation semantics match
 docs/CHRONOS_COACH_DESIGN.md Section 5 and include the proposed `capture_mode`
 extension for Fog-of-War visibility verification (pending Role B review).
+
+──[합의 필요 #3] pydantic으로 바꿀지, 언제 바꿀지 ─────────────────────────
+무엇을 정하나: 이 파일의 데이터 모양(계약)을 dataclass로 둘지 pydantic v2로 바꿀지
+지금 상태:     동경 PC에 pydantic이 없어서 임시로 dataclass로 만듦
+왜 같이 정하나: 종수님의 FastAPI·DB 코드가 이 파일 위에 올라간다.
+               종수님 코드가 쌓인 뒤에 바꾸면 양쪽 다 고쳐야 해서 비싸다.
+선택지:        A) 지금 바로 pydantic v2로 전환 (동경 제안)
+               B) 종수님 API 시작할 때 전환
+정하면 바꿀 곳: 이 파일 전체, pyproject.toml에 pydantic 추가
+               (테스트는 그대로 통과해야 한다)
+─────────────────────────────────────────────────────────────────────
 """
 
 from __future__ import annotations
@@ -95,6 +106,16 @@ class SceneType(str, Enum):
     OBJECTIVE = "objective"
 
 
+# ──[합의 필요 #2-1] CaptureMode(녹화 방식) 필드를 공통 계약에 넣을지 ─────────
+# 무엇을 정하나: 영상마다 "어떻게 녹화했는지"를 기록하는 이 필드를 받아들일지
+# 왜 필요한가:   같은 미니맵 아이콘이라도
+#                  - 플레이어 화면 녹화 / 팀 시야 리플레이 → 팀이 실제로 본 것
+#                  - 관전 리플레이 → 안개 없이 다 보임 (플레이어는 못 봤을 수도)
+#                이걸 모르면 "플레이어가 볼 수 있었던 정보만 쓴다"는 원칙을 지킬 수 없다.
+# 종수님 쪽 영향: 영상 업로드 API와 DB(artifacts 테이블)에 capture_mode 칸이 생긴다.
+#                업로드할 때 사용자가 녹화 방식을 고르게 해야 한다.
+# 정하면 바꿀 곳: 이 enum, VideoArtifact, VisionResult, ADR-001 상태(Proposed → Accepted)
+# ─────────────────────────────────────────────────────────────────────
 class CaptureMode(str, Enum):
     """Proposed shared contract addition (ADR-001) to track Fog-of-War provenance."""
 
@@ -611,6 +632,16 @@ class FeatureSet:
         return _serialize(asdict(self))
 
 
+# ──[합의 필요 #2-3] 대안에 "실행 난이도"와 "출처" 칸을 추가할지 (ADR-002 3장) ──
+# 무엇을 정하나: 아래 두 칸을 추가할지
+#   execution_difficulty: low | medium | high | unknown
+#       → "안정적인 선택(쉬움)" / "상위권 선택(어려움)"처럼 실력별로 보여주기 위해
+#   source: rule_baseline | meta_rule | high_tier_case
+#       → 이 대안이 규칙에서 나왔는지, 메타 규칙인지, 상위권 사례인지 표시
+# 종수님 쪽 영향: LLM이 만드는 리포트 JSON과 화면(대안 카드)에 칸이 늘어난다.
+# 지금 상태:     아직 추가 안 함. 합의 후 추가한다.
+# 정하면 바꿀 곳: 이 클래스, analysis/rule_baseline.py(대안 만들 때 값 채우기)
+# ─────────────────────────────────────────────────────────────────────
 @dataclass(frozen=True)
 class AlternativeAction:
     action: str
