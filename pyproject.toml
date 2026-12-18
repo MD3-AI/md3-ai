@@ -6,9 +6,20 @@ build-backend = "setuptools.build_meta"
 name = "chronos-coach"
 version = "0.1.0"
 requires-python = ">=3.11"
-dependencies = []
+# 실행에 필요한 패키지. 하한은 A 작업 PC(2026-12-18)에서 테스트가 통과한 버전 기준이다.
+dependencies = [
+    # 영상 프레임 처리, 미니맵 영역 자르기, 색 기반 아이콘 탐지 (src/chronos/vision/)
+    # GUI 기능이 빠진 headless 판을 쓴다: 서버/CI에서 화면 없이 설치·실행되기 때문.
+    # 주의: opencv-python(일반 판)과 같이 설치하면 충돌하므로 둘 중 하나만 둔다.
+    "opencv-python-headless>=4.6",
+    # 이미지 배열 계산 (OpenCV가 이미지를 numpy 배열로 주고받는다)
+    "numpy>=1.26",
+    # 미니맵 위치·해상도 설정 파일(configs/vision/*.yaml) 읽기
+    "PyYAML>=6.0",
+]
 
 [project.optional-dependencies]
+# 개발용: 단위 테스트 실행
 dev = ["pytest>=8"]
 
 [tool.setuptools.packages.find]
