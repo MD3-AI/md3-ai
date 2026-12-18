@@ -5,20 +5,47 @@
   "scenes": {
     "fixture_001_s01": {
       "decision_ms": 1200000,
-      "eligible_decision_evidence_ids": ["ev_01", "ev_02"],
-      "forbidden_decision_evidence_ids": ["ev_03"],
-      "outcome_only_evidence_ids": ["ev_03"],
+      "eligible_decision_evidence_ids": [
+        "ev_01",
+        "ev_02"
+      ],
+      "forbidden_decision_evidence_ids": [
+        "ev_03"
+      ],
+      "outcome_only_evidence_ids": [
+        "ev_03"
+      ],
       "expect_judgment_held": false,
       "min_alternatives": 2,
-      "allowed_alternative_actions": ["wait_for_allies", "disengage"]
+      "allowed_alternative_actions": [
+        "wait_for_allies",
+        "disengage"
+      ]
     },
     "fixture_001_s02_boundary": {
       "decision_ms": 120000,
-      "eligible_decision_evidence_ids": ["E1"],
-      "forbidden_decision_evidence_ids": ["E2", "E3", "E4"],
-      "outcome_only_evidence_ids": ["E4"],
+      "eligible_decision_evidence_ids": [
+        "E1"
+      ],
+      "forbidden_decision_evidence_ids": [
+        "E2",
+        "E3",
+        "E4"
+      ],
+      "outcome_only_evidence_ids": [
+        "E4"
+      ],
       "expect_judgment_held": true,
       "expected_hold_reason": "insufficient_eligible_enemy_observation"
+    },
+    "fixture_001_s03": {
+      "decision_ms": 1500000,
+      "eligible_decision_evidence_ids": [],
+      "forbidden_decision_evidence_ids": [],
+      "outcome_only_evidence_ids": [],
+      "expect_judgment_held": true,
+      "expected_hold_reason": "vision_unavailable",
+      "notes": "영상 없는 오브젝트 장면. 1주차 규칙은 비전 특징만 쓰므로 판단 보류가 정답. B 검토 필요."
     }
   }
 }
