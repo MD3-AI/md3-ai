@@ -1,0 +1,130 @@
+{
+  "schema_version": "1.0",
+  "match": {
+    "schema_version": "1.0",
+    "match_id": "fixture_001",
+    "patch": "0.0-synthetic",
+    "queue_id": 420,
+    "game_duration_ms": 1800000,
+    "source": "fixture",
+    "status": "imported",
+    "raw_artifact_id": null,
+    "participants": [
+      {"participant_id": 1, "team_id": 100, "champion_id": null, "role": "TOP"},
+      {"participant_id": 2, "team_id": 100, "champion_id": null, "role": "JUNGLE"},
+      {"participant_id": 3, "team_id": 100, "champion_id": null, "role": "MID"},
+      {"participant_id": 4, "team_id": 100, "champion_id": null, "role": "BOTTOM"},
+      {"participant_id": 5, "team_id": 100, "champion_id": null, "role": "UTILITY"},
+      {"participant_id": 6, "team_id": 200, "champion_id": null, "role": "TOP"},
+      {"participant_id": 7, "team_id": 200, "champion_id": null, "role": "JUNGLE"},
+      {"participant_id": 8, "team_id": 200, "champion_id": null, "role": "MID"},
+      {"participant_id": 9, "team_id": 200, "champion_id": null, "role": "BOTTOM"},
+      {"participant_id": 10, "team_id": 200, "champion_id": null, "role": "UTILITY"}
+    ]
+  },
+  "video_artifact": {
+    "artifact_id": "video_fixture_01",
+    "match_id": "fixture_001",
+    "relative_path": "fixtures/synthetic_minimap_001.mp4",
+    "sha256": "synthetic_placeholder_sha256_001",
+    "capture_mode": "team_fog_replay",
+    "width": 1920,
+    "height": 1080,
+    "ui_scale": 1.0,
+    "fps": 1.0,
+    "duration_ms": 1800000,
+    "provenance": {"source_type": "synthetic_abstract", "training_allowed": false},
+    "access_status": "synthetic_verified"
+  },
+  "events": [
+    {
+      "event_id": "evt_001",
+      "match_id": "fixture_001",
+      "game_time_ms": 123000,
+      "event_type": "CHAMPION_KILL",
+      "participant_ids": [2, 7],
+      "payload": {"victim_id": 2, "killer_id": 7},
+      "location": {"space": "minimap_normalized", "x": 0.45, "y": 0.52, "zone": "river"}
+    },
+    {
+      "event_id": "evt_002",
+      "match_id": "fixture_001",
+      "game_time_ms": 1205000,
+      "event_type": "CHAMPION_KILL",
+      "participant_ids": [2, 4, 7, 8, 9, 10],
+      "payload": {"victim_id": 4, "killer_id": 9},
+      "location": {"space": "minimap_normalized", "x": 0.42, "y": 0.61, "zone": "river"}
+    },
+    {
+      "event_id": "evt_003",
+      "match_id": "fixture_001",
+      "game_time_ms": 1505000,
+      "event_type": "ELITE_MONSTER_KILL",
+      "participant_ids": [7, 8, 9, 10],
+      "payload": {"monster_type": "DRAGON", "killer_team_id": 200},
+      "location": {"space": "minimap_normalized", "x": 0.66, "y": 0.72, "zone": "dragon_pit"}
+    }
+  ],
+  "scenes": [
+    {
+      "schema_version": "1.0",
+      "match_id": "fixture_001",
+      "scene_id": "fixture_001_s01",
+      "scene_type": "fight",
+      "start_ms": 1190000,
+      "decision_ms": 1200000,
+      "end_ms": 1225000,
+      "location": {
+        "space": "minimap_normalized",
+        "x": 0.42,
+        "y": 0.61,
+        "zone": "river",
+        "calibration_id": "minimap_1920x1080_ui100_v1"
+      },
+      "subject_participant_ids": [2, 4],
+      "video_status": "available",
+      "sync_status": "aligned",
+      "evidence_ids": ["ev_01", "ev_02", "ev_03"]
+    },
+    {
+      "schema_version": "1.0",
+      "match_id": "fixture_001",
+      "scene_id": "fixture_001_s02_boundary",
+      "scene_type": "death",
+      "start_ms": 110000,
+      "decision_ms": 120000,
+      "end_ms": 130000,
+      "location": {
+        "space": "minimap_normalized",
+        "x": 0.45,
+        "y": 0.52,
+        "zone": "river",
+        "calibration_id": "minimap_1920x1080_ui100_v1"
+      },
+      "subject_participant_ids": [2],
+      "video_status": "available",
+      "sync_status": "aligned",
+      "evidence_ids": ["E1", "E2", "E3", "E4"]
+    },
+    {
+      "schema_version": "1.0",
+      "match_id": "fixture_001",
+      "scene_id": "fixture_001_s03",
+      "scene_type": "objective",
+      "start_ms": 1485000,
+      "decision_ms": 1500000,
+      "end_ms": 1515000,
+      "location": {
+        "space": "minimap_normalized",
+        "x": 0.66,
+        "y": 0.72,
+        "zone": "dragon_pit",
+        "calibration_id": "minimap_1920x1080_ui100_v1"
+      },
+      "subject_participant_ids": [2, 3, 4, 5],
+      "video_status": "missing",
+      "sync_status": "unavailable",
+      "evidence_ids": ["ev_obj_01"]
+    }
+  ]
+}

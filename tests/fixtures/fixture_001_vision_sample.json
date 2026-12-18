@@ -1,0 +1,199 @@
+{
+  "schema_version": "1.0",
+  "match_id": "fixture_001",
+  "calibration_id": "minimap_1920x1080_ui100_v1",
+  "scenes": {
+    "fixture_001_s01": {
+      "detections_by_time_ms": {
+        "1199500": [
+          {
+            "label": "ally_icon",
+            "confidence": 0.96,
+            "bbox_px": [1730.0, 942.0, 1746.0, 958.0],
+            "center_px": [1738.0, 950.0],
+            "center_norm": [0.421429, 0.607143],
+            "visibility": "team_visible"
+          },
+          {
+            "label": "ally_icon",
+            "confidence": 0.94,
+            "bbox_px": [1740.0, 952.0, 1756.0, 968.0],
+            "center_px": [1748.0, 960.0],
+            "center_norm": [0.457143, 0.642857],
+            "visibility": "team_visible"
+          },
+          {
+            "label": "enemy_icon",
+            "confidence": 0.91,
+            "bbox_px": [1710.0, 930.0, 1726.0, 946.0],
+            "center_px": [1718.0, 938.0],
+            "center_norm": [0.35, 0.564286],
+            "visibility": "team_visible"
+          },
+          {
+            "label": "enemy_icon",
+            "confidence": 0.90,
+            "bbox_px": [1718.0, 922.0, 1734.0, 938.0],
+            "center_px": [1726.0, 930.0],
+            "center_norm": [0.378571, 0.535714],
+            "visibility": "team_visible"
+          },
+          {
+            "label": "enemy_icon",
+            "confidence": 0.89,
+            "bbox_px": [1725.0, 916.0, 1741.0, 932.0],
+            "center_px": [1733.0, 924.0],
+            "center_norm": [0.403571, 0.514286],
+            "visibility": "team_visible"
+          },
+          {
+            "label": "enemy_icon",
+            "confidence": 0.88,
+            "bbox_px": [1732.0, 912.0, 1748.0, 928.0],
+            "center_px": [1740.0, 920.0],
+            "center_norm": [0.428571, 0.5],
+            "visibility": "team_visible"
+          }
+        ]
+      },
+      "evidence": [
+        {
+          "evidence_id": "ev_01",
+          "type": "vision_observation",
+          "source": {"artifact_id": "video_fixture_01", "frame_time_ms": 1201500},
+          "observed_at_ms": 1199500,
+          "available_at_ms": 1199500,
+          "visibility": "team_visible",
+          "quality": "medium",
+          "payload": {"nearby_ally_count": 2, "nearby_enemy_count_observed": 4},
+          "parent_evidence_ids": []
+        },
+        {
+          "evidence_id": "ev_02",
+          "type": "api_event",
+          "source": {"match_id": "fixture_001", "event_id": "evt_002_engage"},
+          "observed_at_ms": 1200000,
+          "available_at_ms": 1200000,
+          "visibility": "team_visible",
+          "quality": "high",
+          "payload": {"action": "engage"},
+          "parent_evidence_ids": []
+        },
+        {
+          "evidence_id": "ev_03",
+          "type": "api_event",
+          "source": {"match_id": "fixture_001", "event_id": "evt_002"},
+          "observed_at_ms": 1205000,
+          "available_at_ms": 1205000,
+          "visibility": "team_visible",
+          "quality": "high",
+          "payload": {"outcome": "fight_loss", "victim_id": 4},
+          "parent_evidence_ids": []
+        }
+      ],
+      "sample_feature_set": {
+        "schema_version": "1.0",
+        "scene_id": "fixture_001_s01",
+        "cutoff_ms": 1200000,
+        "features": {
+          "nearby_ally_count": 2,
+          "nearby_enemy_count_observed": 4,
+          "ally_gold_delta": null,
+          "mean_ally_health_ratio": null,
+          "nearest_support_distance_norm": null
+        },
+        "availability": {
+          "vision": true,
+          "timeline": true,
+          "health": false,
+          "visibility_verified": true
+        },
+        "evidence_ids": ["ev_01"],
+        "missing_reasons": {
+          "mean_ally_health_ratio": "not_implemented",
+          "ally_gold_delta": "missing_frame",
+          "nearest_support_distance_norm": "not_detected"
+        }
+      }
+    },
+    "fixture_001_s02_boundary": {
+      "detections_by_time_ms": {
+        "119000": [
+          {
+            "label": "ally_icon",
+            "confidence": 0.95,
+            "bbox_px": [1738.0, 918.0, 1754.0, 934.0],
+            "center_px": [1746.0, 926.0],
+            "center_norm": [0.45, 0.521429],
+            "visibility": "player_visible"
+          }
+        ]
+      },
+      "evidence": [
+        {
+          "evidence_id": "E1",
+          "type": "vision_observation",
+          "source": {"artifact_id": "video_fixture_01", "frame_time_ms": 119000},
+          "observed_at_ms": 119000,
+          "available_at_ms": 120000,
+          "visibility": "player_visible",
+          "quality": "medium",
+          "payload": {"nearby_ally_count": 1},
+          "parent_evidence_ids": []
+        },
+        {
+          "evidence_id": "E2",
+          "type": "vision_observation",
+          "source": {"artifact_id": "video_fixture_01", "frame_time_ms": 119900},
+          "observed_at_ms": 119900,
+          "available_at_ms": 120001,
+          "visibility": "player_visible",
+          "quality": "medium",
+          "payload": {"nearby_enemy_count_observed": 1},
+          "parent_evidence_ids": []
+        },
+        {
+          "evidence_id": "E3",
+          "type": "vision_observation",
+          "source": {"artifact_id": "video_fixture_01", "frame_time_ms": 118000},
+          "observed_at_ms": 118000,
+          "available_at_ms": 118000,
+          "visibility": "observer_only",
+          "quality": "high",
+          "payload": {"nearby_enemy_count_observed": 2},
+          "parent_evidence_ids": []
+        },
+        {
+          "evidence_id": "E4",
+          "type": "api_event",
+          "source": {"match_id": "fixture_001", "event_id": "evt_001"},
+          "observed_at_ms": 123000,
+          "available_at_ms": 123000,
+          "visibility": "player_visible",
+          "quality": "high",
+          "payload": {"outcome": "death", "victim_id": 2},
+          "parent_evidence_ids": []
+        }
+      ],
+      "sample_feature_set": {
+        "schema_version": "1.0",
+        "scene_id": "fixture_001_s02_boundary",
+        "cutoff_ms": 120000,
+        "features": {
+          "nearby_ally_count": 1,
+          "nearby_enemy_count_observed": null
+        },
+        "availability": {
+          "vision": true,
+          "timeline": true,
+          "health": false,
+          "visibility_verified": false
+        },
+        "evidence_ids": ["E1"],
+        "missing_reasons": {
+          "nearby_enemy_count_observed": "no_eligible_enemy_visibility_before_cutoff"
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,24 @@
+{
+  "schema_version": "1.0",
+  "match_id": "fixture_001",
+  "review_notes": "Shared Week 1 Day 1 review rubric for Role A and Role B alignment.",
+  "scenes": {
+    "fixture_001_s01": {
+      "decision_ms": 1200000,
+      "eligible_decision_evidence_ids": ["ev_01", "ev_02"],
+      "forbidden_decision_evidence_ids": ["ev_03"],
+      "outcome_only_evidence_ids": ["ev_03"],
+      "expect_judgment_held": false,
+      "min_alternatives": 2,
+      "allowed_alternative_actions": ["wait_for_allies", "disengage"]
+    },
+    "fixture_001_s02_boundary": {
+      "decision_ms": 120000,
+      "eligible_decision_evidence_ids": ["E1"],
+      "forbidden_decision_evidence_ids": ["E2", "E3", "E4"],
+      "outcome_only_evidence_ids": ["E4"],
+      "expect_judgment_held": true,
+      "expected_hold_reason": "insufficient_eligible_enemy_observation"
+    }
+  }
+}
