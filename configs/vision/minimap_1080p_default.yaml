@@ -1,0 +1,18 @@
+# Default 1080p minimap ROI calibration for Week 1 synthetic verification.
+# NOTE: Pixel bounds below are an abstract 1920x1080 layout for offline synthetic
+# testing. Before running on real permitted recordings, measure and lock the exact
+# game-client minimap ROI and verify world-coordinate calibration separately.
+calibration_id: minimap_1920x1080_ui100_v1
+frame_width: 1920
+frame_height: 1080
+ui_scale: 1.0
+ui_scale_tolerance: 0.01
+origin: top_left
+x_axis: right
+y_axis: down
+minimap_roi:
+  x: 1620
+  y: 780
+  width: 280
+  height: 280
+world_mapping_verified: false
