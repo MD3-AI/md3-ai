@@ -60,7 +60,7 @@
         {
           "evidence_id": "ev_01",
           "type": "vision_observation",
-          "source": {"artifact_id": "video_fixture_01", "frame_time_ms": 1201500},
+          "source": {"artifact_id": "video_fixture_01", "video_time_ms": 1201500},
           "observed_at_ms": 1199500,
           "available_at_ms": 1199500,
           "visibility": "team_visible",
@@ -133,7 +133,7 @@
         {
           "evidence_id": "E1",
           "type": "vision_observation",
-          "source": {"artifact_id": "video_fixture_01", "frame_time_ms": 119000},
+          "source": {"artifact_id": "video_fixture_01", "video_time_ms": 119000},
           "observed_at_ms": 119000,
           "available_at_ms": 120000,
           "visibility": "player_visible",
@@ -144,7 +144,7 @@
         {
           "evidence_id": "E2",
           "type": "vision_observation",
-          "source": {"artifact_id": "video_fixture_01", "frame_time_ms": 119900},
+          "source": {"artifact_id": "video_fixture_01", "video_time_ms": 119900},
           "observed_at_ms": 119900,
           "available_at_ms": 120001,
           "visibility": "player_visible",
@@ -155,7 +155,7 @@
         {
           "evidence_id": "E3",
           "type": "vision_observation",
-          "source": {"artifact_id": "video_fixture_01", "frame_time_ms": 118000},
+          "source": {"artifact_id": "video_fixture_01", "video_time_ms": 118000},
           "observed_at_ms": 118000,
           "available_at_ms": 118000,
           "visibility": "observer_only",

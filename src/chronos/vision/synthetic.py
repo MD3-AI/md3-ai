@@ -127,6 +127,14 @@ def detect_synthetic_markers_opencv(
             if area < min_area_px:
                 continue
             x, y, w, h = cv2.boundingRect(contour)
+            # 탐지 점수: "찾은 모양이 원과 얼마나 비슷한가" (0~1).
+            #   찾은 영역 넓이 ÷ 그 영역을 감싸는 가장 작은 원의 넓이.
+            #   완전한 원이면 1에 가깝고, 찌그러지거나 겹치면 작아진다.
+            # 주의: 실제로 맞을 확률이 아니다. 검증된 확률처럼 해석하면 안 된다.
+            #       예전에는 1.0으로 고정돼 있어서 아무 정보가 없었다.
+            (_, _), enclosing_r = cv2.minEnclosingCircle(contour)
+            enclosing_area = float(np.pi * enclosing_r * enclosing_r)
+            shape_score = min(1.0, area / enclosing_area) if enclosing_area > 0 else 0.0
             moments = cv2.moments(contour)
             if moments["m00"] <= 0:
                 continue
@@ -155,7 +163,7 @@ def detect_synthetic_markers_opencv(
             detections.append(
                 VisionDetection(
                     label=label,
-                    confidence=1.0,
+                    confidence=round(shape_score, 3),
                     bbox_px=(
                         float(roi.x + x),
                         float(roi.y + y),

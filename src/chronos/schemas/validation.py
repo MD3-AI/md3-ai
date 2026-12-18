@@ -40,13 +40,16 @@ def default_visibility_for_capture_mode(
     *,
     is_enemy: bool,
 ) -> Visibility:
-    """영상을 어떻게 녹화했는지(capture_mode)를 보고 탐지 결과의 기본 시야 등급을 정한다.
+    """영상을 어떻게 녹화했는지(capture_mode)를 보고 미니맵 탐지 결과의 기본 시야 등급을 정한다.
 
     탐지기가 아이콘 하나를 찾았을 때 "이걸 플레이어가 볼 수 있었나?"를 정하는 함수.
     """
     if capture_mode == CaptureMode.POV_RECORDING:
-        # 플레이어 본인 화면을 녹화한 영상: 화면에 나온 건 플레이어가 본 것.
-        return Visibility.PLAYER_VISIBLE
+        # 플레이어 본인 화면을 녹화한 영상.
+        # 지금 탐지기는 "미니맵"만 본다. 미니맵에는 플레이어 본인이 아니라
+        # 팀 전체 시야(아군 와드, 아군 챔피언 주변)가 표시되므로 "팀이 봤음"이 맞다.
+        # 나중에 미니맵이 아닌 본 화면에서 탐지하면 그건 player_visible로 따로 다룬다.
+        return Visibility.TEAM_VISIBLE
     if capture_mode == CaptureMode.TEAM_FOG_REPLAY:
         # 리플레이를 "한 팀 시야"로 녹화한 영상: 보이는 건 그 팀이 본 것.
         return Visibility.TEAM_VISIBLE
@@ -181,6 +184,16 @@ def partition_evidence_for_decision(
     return eligible, rejected
 
 
+# ──[합의 필요 #2-2] 다른 장면의 근거를 인용 못 하게 막는 규칙을 유지할지 ──────────
+# 무엇을 정하나: 리포트가 "같은 경기·같은 장면"의 근거만 인용하게 할지
+# 지금 상태:     엄격하게 막아 둠. 다른 장면 근거를 인용하면 위반.
+# 고민되는 점:   나중에 "5분 전부터 골드가 계속 밀렸다"처럼 앞 장면이나 경기 전체 근거가
+#                필요해질 수 있다. 그때 이 규칙이 걸린다.
+# 선택지:        A) 지금은 엄격하게 두고, 필요해지면 그때 완화 (동경 제안)
+#                B) 처음부터 "같은 경기면 허용"으로 완화
+# 종수님 쪽 영향: DB evidence 테이블이 장면 단위(scene_id)로 묶이는 설계와 연결됨
+# 정하면 바꿀 곳: 아래 함수
+# ─────────────────────────────────────────────────────────────────────
 def _scope_violation(report: SceneReport, evidence: Evidence) -> str | None:
     """근거가 이 리포트와 같은 경기·같은 장면 것인지 확인한다. 다르면 이유를 돌려준다."""
     if evidence.match_id != report.match_id:
