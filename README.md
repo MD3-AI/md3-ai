@@ -83,18 +83,7 @@ python -m uvicorn chronos.api.main:app --host 127.0.0.1 --port 8000
 
 기본 DB는 `data/chronos.db`다. 테스트만 하려면 `python -m pytest tests -q`를 실행한다. 통합 테스트는 임시 DB를 사용한다.
 
-### ROS 등 다른 Python 경로가 쉘에 잡혀 있는 경우
-
-`~/.bashrc`에서 ROS(`source /opt/ros/<distro>/setup.bash`)를 불러오면 `PYTHONPATH`에 ROS 패키지 경로가 붙는다. 그러면 pytest가 ROS의 플러그인(`ament-*`, `launch-testing` 등)을 자동으로 불러오고, ROS 경로의 패키지가 프로젝트 의존성보다 먼저 import될 수 있다. 결과가 다른 팀원 PC나 CI와 달라지므로 **이 프로젝트 작업 쉘에서만** ROS 경로를 끈다. conda를 활성화해도 `PYTHONPATH`는 그대로 남으므로 직접 해제해야 한다.
-
-```bash
-# 이 프로젝트용 터미널에서만 실행 (.bashrc는 수정하지 않는다)
-unset PYTHONPATH
-conda activate chronos312
-python -m pytest tests/unit -q
-```
-
-확인 방법: `echo $PYTHONPATH`가 비어 있어야 하고, pytest 출력의 `plugins:` 줄에 `ament`, `launch-testing`이 없어야 한다. 쉘을 그대로 두고 한 번만 확인하려면 `env -u PYTHONPATH PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python -m pytest tests/unit -q`를 쓴다.
+참고: 쉘에 `PYTHONPATH`가 설정돼 있으면(다른 프로젝트 경로 등) 테스트 결과가 다른 PC와 달라질 수 있다. 이 프로젝트 터미널에서는 `unset PYTHONPATH` 후 실행한다.
 
 ## 설계 문서
 

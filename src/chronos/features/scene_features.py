@@ -16,14 +16,18 @@
 
 아직 안 하는 것:
   - 체력, 골드 격차, 오브젝트 타이머 같은 타임라인 특징 (B의 정규화 코드가 나온 뒤 추가)
-  - "근처" 거리 기준과 "아군 수에 본인 포함 여부" 정의는 아직 팀 합의 전이다.
-    지금은 비전 근거(payload)에 적힌 값을 그대로 쓴다.
+
+숫자를 어디서 가져오나 (우선순위):
+  1) 비전 근거의 payload에 이미 숫자가 적혀 있으면 그 값 (fixture처럼 미리 집계된 경우)
+  2) 없으면 미니맵 탐지 결과(아이콘 위치)에서 직접 센다 → nearby_counts.py
+     ("근처" 정의: 반지름 0.1, 본인 포함, 대상들의 중심 기준)
 """
 
 from __future__ import annotations
 
 from collections.abc import Iterable
 
+from chronos.features.nearby_counts import nearby_count_evidence_from_detections
 from chronos.schemas import (
     Evidence,
     EvidenceType,
@@ -33,15 +37,12 @@ from chronos.schemas import (
     check_decision_evidence_eligibility,
 )
 
-# ──[합의 필요 #4] "근처 아군 수", "보인 적 수"의 정확한 뜻 정하기 ─────────────
-# 무엇을 정하나:
-#   1) "근처"란 어디까지인가?  예) 미니맵 좌표로 반지름 0.1 이내, 또는 같은 구역(zone)
-#   2) 아군 수에 분석 대상 플레이어 "본인"이 포함되나?
-#      예) 혼자 있으면 1인가 0인가 → "보인 적 2 > 아군 1"이 열세인지 판단이 달라진다
-#   3) 분석 대상이 여러 명(교전)이면 누구를 기준으로 "근처"를 재나?
-# 왜 같이 정하나: 종수님이 만드는 장면 선택·리포트 문장이 같은 뜻으로 써야 한다.
-# 지금 상태:     정의 없음. fixture에 적힌 숫자를 그대로 쓴다.
-# 정하면 바꿀 곳: 이 파일(비전 탐지 결과에서 직접 세도록), configs/에 거리 기준값
+# ──[A 결정 #4 · 종수님께 공유] "근처 아군 수", "보인 적 수"의 뜻 (2026-12-18) ──────
+#   1) 근처 = 미니맵 좌표 반지름 0.1 이내 (임시 값, 실제 영상으로 조정)
+#   2) 아군 수에 분석 대상 "본인" 포함 (혼자 있으면 1명)
+#   3) 대상이 여러 명이면 그 사람들 위치의 중심점 기준
+# 종수님 쪽 영향: 리포트 문장에서 "근처 아군 N명"은 본인 포함 숫자로 써야 한다.
+# 구현: features/nearby_counts.py
 # ─────────────────────────────────────────────────────────────────────
 # 1주차에 뽑는 특징 이름들. 비전 근거의 payload에 같은 이름의 키가 있으면 그 값을 쓴다.
 VISION_COUNT_FEATURES: tuple[str, ...] = (
@@ -82,6 +83,12 @@ def build_scene_features(
     vision_available = vision is not None and vision.frame_count > 0
     vision_missing_reason = _vision_missing_reason(vision)
 
+    # 탐지 결과(아이콘 위치)에서 직접 센 근거. payload에 숫자가 없을 때 대신 쓴다.
+    detection_evidence: list[Evidence] = []
+    if vision is not None and vision_available:
+        detection_evidence = nearby_count_evidence_from_detections(scene, vision)
+        lookup.update({ev.evidence_id: ev for ev in detection_evidence})
+
     features: dict[str, int | float | bool | str | None] = {}
     missing_reasons: dict[str, str] = {}
     used_evidence_ids: list[str] = []
@@ -92,8 +99,10 @@ def build_scene_features(
             missing_reasons[feature_name] = vision_missing_reason
             continue
 
+        # 1순위: 이미 집계된 payload 숫자. 2순위: 탐지 결과에서 직접 센 숫자.
+        source = vision_evidence if _has_feature(vision_evidence, feature_name) else detection_evidence
         value, used_id, reason = _pick_latest_eligible_value(
-            feature_name, vision_evidence, decision_ms, lookup
+            feature_name, source, decision_ms, lookup
         )
         features[feature_name] = value
         if used_id is not None:
@@ -117,6 +126,14 @@ def build_scene_features(
         },
         evidence_ids=used_evidence_ids,
         missing_reasons=missing_reasons,
+    )
+
+
+def _has_feature(evidence: list[Evidence], feature_name: str) -> bool:
+    """이 근거 목록에 해당 특징 숫자를 담은 비전 근거가 하나라도 있는지."""
+    return any(
+        ev.type == EvidenceType.VISION_OBSERVATION and feature_name in ev.payload
+        for ev in evidence
     )
 
 

@@ -23,3 +23,11 @@ node_modules/
 *.safetensors
 *.pth
 .ruff_cache/
+
+# 게임 리플레이·녹화 영상: 다른 플레이어 정보가 들어 있고 용량이 커서 어디에 있든 커밋하지 않는다
+*.rofl
+*.mkv
+*.mov
+*.avi
+*.webm
+*.flv
