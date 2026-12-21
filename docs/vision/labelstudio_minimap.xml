@@ -1,0 +1,20 @@
+<!--
+  Label Studio 라벨 설정: 미니맵 챔피언 아이콘 · 클릭 방식 (기준: docs/vision/MINIMAP_LABELING_GUIDE.md)
+  단축키 1 빨강 / 2 파랑 / 3 모름 을 누르고 아이콘 '원 중심'을 클릭한다. 박스는 코드가 고정 크기로 만든다.
+  아이콘끼리 겹침은 점 사이 거리로 코드가 자동 계산한다(따로 표시 안 함). 팀 색으로 표시한다 (아군/적 아님). 화면에 보이는 것만 표시한다.
+-->
+<View>
+  <Header value="1 빨강 · 2 파랑 · 3 모름 → 아이콘 원 중심 클릭 · 겹쳐도 짐작되는 중심을 각각 클릭" size="5"/>
+  <Image name="image" value="$image" zoom="true" zoomControl="true" brightnessControl="true" contrastControl="true"/>
+  <KeyPointLabels name="label" toName="image" strokeWidth="2" opacity="0.9">
+    <Label value="red_champion" background="#ffeb3b" hotkey="1"/>
+    <Label value="blue_champion" background="#00e5ff" hotkey="2"/>
+    <Label value="unknown_champion" background="#ffffff" hotkey="3"/>
+  </KeyPointLabels>
+  <Header value="그림 메모" size="6"/>
+  <Choices name="image_flags" toName="image" choice="multiple" showInline="true">
+    <Choice value="crowd_unlabeled" alias="뭉쳐서 일부 생략"/>
+    <Choice value="hard_case" alias="애매함 (검수 때 논의)"/>
+  </Choices>
+  <TextArea name="note" toName="image" placeholder="메모 (선택)" maxSubmissions="1" rows="1"/>
+</View>
