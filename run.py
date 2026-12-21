@@ -21,7 +21,7 @@ MENU = {
     "init": "DB 테이블 생성",
     "import": "합성 경기 등록",
     "test": "전체 테스트 (임시 DB)",
-    "lint": "코드 검사",
+    "lint": "백엔드 코드 검사",
     "trial": "새 임시 DB에서 합성 분석 (종료 시 폐기)",
 }
 
@@ -114,7 +114,7 @@ def database_task(command, url=None):
         print("경기 ID", mid)
         if command == "import":
             return
-        rid = run_analysis(engine, mid)
+        rid = run_analysis(engine, mid, persist_log=url is None)
         with engine.connect() as db:
             state = db.scalar(select(runs.c.data).where(runs.c.run_id == rid))
             report = db.scalar(select(reports.c.data).where(reports.c.run_id == rid))
@@ -151,17 +151,38 @@ def main():
         command = options[choice]
     if command == "doctor":
         return doctor()
+    if command == "server":
+        from chronos.api.settings import settings
+
+        config = settings()
+        return subprocess.call(
+            [
+                sys.executable,
+                "-m",
+                "uvicorn",
+                "chronos.api.main:app",
+                "--host",
+                config.host,
+                "--port",
+                str(config.port),
+            ],
+            cwd=ROOT,
+        )
     tools = {
-        "server": [
-            "uvicorn",
-            "chronos.api.main:app",
-            "--host",
-            "127.0.0.1",
-            "--port",
-            "8000",
-        ],
         "test": ["pytest", "tests", "-q", "-p", "no:cacheprovider"],
-        "lint": ["ruff", "check", "src", "tests", "scripts", "setup_env.py", "run.py"],
+        "lint": [
+            "ruff",
+            "check",
+            "run.py",
+            "setup_env.py",
+            "src/chronos/api",
+            "src/chronos/collectors",
+            "src/chronos/pipeline",
+            "src/chronos/storage",
+            "src/chronos/preprocessing",
+            "src/chronos/agents",
+            "tests/integration",
+        ],
     }
     if command in tools:
         return subprocess.call([sys.executable, "-m", *tools[command]], cwd=ROOT)

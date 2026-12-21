@@ -1,5 +1,6 @@
 """다른 폴더에서 메뉴와 명령행 실행을 검증한다."""
 
+import json
 import os
 import subprocess
 import sys
@@ -23,6 +24,7 @@ def test_menu_and_demo():
                 cwd=folder,
                 env={
                     **os.environ,
+                    "LOG_DIR": str(Path(folder) / "logs"),
                     "DATABASE_URL": f"sqlite:///{db}",
                     "PYTHONUTF8": "1",
                 },
@@ -30,6 +32,7 @@ def test_menu_and_demo():
 
         assert "판단 보류" in run("trial")
         assert not db.exists()
+        assert not (Path(folder) / "logs").exists()
         assert "9개" in run("init")
         run("import")
         output = run(choice="2\n")
@@ -37,3 +40,7 @@ def test_menu_and_demo():
         rows = dict(line.split() for line in run("status").splitlines()[1:])
         assert rows["matches"] == "1건"
         assert rows["reports"] == "1건"
+        log = next((Path(folder) / "logs").glob("analysis-*.log"))
+        entry = json.loads(log.read_text("utf8"))
+        assert entry["status"] == "partial" and entry["stage"] == "done"
+        assert entry["elapsed_ms"] >= 0 and entry["run_id"] in output

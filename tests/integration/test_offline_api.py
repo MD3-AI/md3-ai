@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import UUID
@@ -13,7 +14,11 @@ from chronos.storage.database import metadata, runs
 
 @pytest.fixture
 def db_dir():
-    with TemporaryDirectory(prefix="chronos-test-") as folder:
+    with (
+        TemporaryDirectory(prefix="chronos-test-") as folder,
+        pytest.MonkeyPatch.context() as env,
+    ):
+        env.setenv("LOG_DIR", folder)
         yield Path(folder)
 
 
@@ -83,6 +88,9 @@ def test_rollback_on_invalid_evidence(db_dir, monkeypatch):
         assert response.status_code == 500
         rid = response.json()["detail"]["run_id"]
         failed = client.get(f"/analyses/{rid}").json()
+        entry = json.loads(next(db_dir.glob("analysis-*.log")).read_text("utf8"))
+        assert entry["error"] == "ValueError" and entry["status"] == "failed"
+        assert entry["run_id"] == rid and "invalid" not in str(entry)
         assert failed["stage"] == "analyze" and failed["report"] is None
         with client.app.state.engine.connect() as db:
             assert db.scalar(select(runs.c.data))["status"] == "failed"
@@ -109,3 +117,21 @@ def test_relative_paths_ignore_working_directory(db_dir, monkeypatch):
         assert client.get("/health").status_code == 200
         assert (root / "data/chronos.db").is_file()
         assert not (db_dir / "data").exists()
+
+
+def test_backend_settings(db_dir, monkeypatch):
+    from pydantic import ValidationError
+
+    from chronos.api.settings import settings
+
+    config = db_dir / "test.yaml"
+    sample = (
+        "host: localhost\nport: 9010\ndatabase_url: sqlite:///test.db\nlog_dir: logs"
+    )
+    config.write_text(sample, encoding="utf8")
+    monkeypatch.setenv("DATABASE_URL", "sqlite:///override.db")
+    assert settings(config).port == 9010
+    assert settings(config).database_url == "sqlite:///override.db"
+    config.write_text(sample.replace("9010", "99999"), encoding="utf8")
+    with pytest.raises(ValidationError, match="port"):
+        settings(config)

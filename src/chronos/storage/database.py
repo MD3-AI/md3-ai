@@ -1,10 +1,8 @@
 """SQLite 저장소. 원본 ID는 JSON 안에 유지하고 내부 키로 UUID를 쓴다."""
 
 import json
-import os
 from uuid import NAMESPACE_URL, uuid5
 
-from dotenv import load_dotenv
 from sqlalchemy import (
     JSON,
     Column,
@@ -19,8 +17,9 @@ from sqlalchemy import (
 from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.engine import make_url
 
+from chronos.api.settings import settings
 from chronos.collectors.fixture import Fixture
-from chronos.paths import ROOT, project_path
+from chronos.paths import project_path
 
 NS = uuid5(NAMESPACE_URL, "https://github.com/MD3-AI/md3-ai/chronos/v1")
 
@@ -72,8 +71,7 @@ reports = payload_table("reports", key("run_id", "analysis_runs.run_id"))
 
 
 def database_url():
-    load_dotenv(ROOT / ".env")
-    return os.getenv("DATABASE_URL") or "sqlite:///data/chronos.db"
+    return settings().database_url
 
 
 def sqlite_url(url):

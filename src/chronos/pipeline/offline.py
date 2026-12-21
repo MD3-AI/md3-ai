@@ -1,6 +1,7 @@
 """합성 경기의 장면별 판단을 검증한 뒤 한 트랜잭션으로 저장한다."""
 
 from datetime import UTC, datetime
+from time import perf_counter
 from uuid import uuid4
 
 from sqlalchemy import select
@@ -9,6 +10,7 @@ from chronos.analysis import analyze_scene
 from chronos.collectors.fixture import Fixture
 from chronos.features import build_scene_features
 from chronos.paths import FIXTURES, ROOT
+from chronos.pipeline.run_log import record_run
 from chronos.schemas import (
     MatchReport,
     SceneReport,
@@ -67,7 +69,8 @@ def analyze(scene, video, extractor):
     return vision, values, report
 
 
-def run_analysis(engine, mid):
+def run_analysis(engine, mid, *, persist_log=True):
+    started = perf_counter()
     rid = str(uuid4())
     state = {
         "status": "pending",
@@ -143,4 +146,7 @@ def run_analysis(engine, mid):
             state["error"] = type(exc).__name__
             update(db, "failed")
         raise AnalysisFailed(rid) from exc
+    finally:
+        if persist_log:
+            record_run(rid, state, started)
     return rid

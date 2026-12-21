@@ -80,8 +80,14 @@
 | 5 | `python run.py init` | 없는 테이블 생성. 기존 데이터 유지 |
 | 6 | `python run.py import` | 합성 경기만 등록. 같은 원본은 재사용 |
 | 7 | `python run.py test` | 전체 테스트 실행 |
-| 8 | `python run.py lint` | Ruff 코드 검사 |
+| 8 | `python run.py lint` | 백엔드와 실행 도구 Ruff 검사 |
 | 9 | `python run.py trial` | 새 임시 DB에서 합성 분석 후 임시 DB 폐기 |
+
+### 백엔드 설정과 분석 로그
+
+[backend.yaml](configs/backend.yaml)에서 `python run.py server`의 주소·포트와 SQLite 경로, 로그 폴더를 관리한다. DB와 로그 폴더는 환경변수 → 로컬 `.env` → YAML 순으로 적용한다. 키는 `DATABASE_URL`, `LOG_DIR`이다.
+
+API와 `demo`는 `logs/analysis-YYYY-MM-DD.log`에 UTC 날짜 기준으로 실행 ID, 종료 상태, 마지막 단계, 전체 소요 시간(ms), 예외 유형을 한 줄씩 기록한다. 원본 데이터와 예외 메시지는 기록하지 않는다. `trial`은 실행 로그를 남기지 않는다.
 
 ## 합성 경기 한 건 실행하기
 

@@ -76,8 +76,8 @@ class MinimapCalibrationConfig:
         if frame_width != self.frame_width or frame_height != self.frame_height:
             return (
                 False,
-                (f"resolution_mismatch:expected_{self.frame_width}x{self.frame_height}"
-                f"_got_{frame_width}x{frame_height}"),
+                f"resolution_mismatch:expected_{self.frame_width}x{self.frame_height}"
+                f"_got_{frame_width}x{frame_height}",
             )
         if ui_scale is None:
             return False, "missing_ui_scale"
