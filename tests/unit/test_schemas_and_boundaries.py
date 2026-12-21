@@ -38,6 +38,34 @@ def _load_json(name: str) -> dict:
         return json.load(handle)
 
 
+def test_pydantic_json_roundtrip_and_schema() -> None:
+    raw = _load_json("fixture_001_match.json")["match"]
+    match = MatchRecord.model_validate_json(json.dumps(raw))
+    assert match.to_dict() == raw
+    assert MatchRecord.model_validate_json(match.model_dump_json()) == match
+    assert "participants" in MatchRecord.model_json_schema()["required"]
+
+
+def test_nested_participant_id_rejects_numeric_string() -> None:
+    raw = _load_json("fixture_001_match.json")["match"]
+    raw["participants"][0]["participant_id"] = "1"
+    with pytest.raises(ContractValidationError) as error:
+        MatchRecord.from_dict(raw)
+    assert error.value.errors()[0]["loc"] == ("participants", 0, "participant_id")
+
+
+def test_report_rejects_string_boolean() -> None:
+    data = _report([]).to_dict()
+    with pytest.raises(ContractValidationError, match="judgment_held"):
+        SceneReport.from_dict({**data, "judgment_held": "false"})
+
+
+def test_unknown_fields_are_not_silently_dropped() -> None:
+    raw = _load_json("fixture_001_match.json")["match"]
+    with pytest.raises(ContractValidationError, match="game_duraton_ms"):
+        MatchRecord.from_dict({**raw, "game_duraton_ms": 1000})
+
+
 def test_fixture_match_and_scenes_parse_and_roundtrip() -> None:
     raw = _load_json("fixture_001_match.json")
     match = MatchRecord.from_dict(raw["match"])

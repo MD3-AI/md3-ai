@@ -18,3 +18,8 @@ node_modules/
 *.sqlite*
 *.pt
 *.mp4
+*.log
+*.onnx
+*.safetensors
+*.pth
+.ruff_cache/

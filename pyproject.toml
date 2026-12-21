@@ -8,6 +8,11 @@ version = "0.1.0"
 # 팀 기준은 setup_env.py에 기록한다. 이후 3.12 패치도 설치 가능하다.
 requires-python = ">=3.12.10,<3.13"
 dependencies = [
+    "SQLAlchemy>=2.0,<2.1",
+    "fastapi>=0.168.3,<1",
+    "uvicorn>=0.30,<1",
+    "python-dotenv>=1,<2",
+    "pydantic>=2.14.4,<3",
     # 영상 프레임 처리, 미니맵 영역 자르기, 색 기반 아이콘 탐지 (src/chronos/vision/)
     # GUI 기능이 빠진 headless 판을 쓴다: 서버/CI에서 화면 없이 설치·실행되기 때문.
     # 주의: opencv-python(일반 판)과 같이 설치하면 충돌하므로 둘 중 하나만 둔다.
@@ -20,7 +25,7 @@ dependencies = [
 
 [project.optional-dependencies]
 # 개발용: 단위 테스트 실행
-dev = ["pytest>=8"]
+dev = ["pytest>=8", "httpx2>=2.18,<3", "ruff>=0.10,<1"]
 
 [tool.setuptools.packages.find]
 where = ["src"]

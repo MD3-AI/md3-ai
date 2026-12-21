@@ -17,7 +17,6 @@ fixture 3개 장면을 비전 → 특징 → 판단 순서로 돌려서, 검수�
 
 from __future__ import annotations
 
-import dataclasses
 import json
 from pathlib import Path
 
@@ -61,7 +60,7 @@ def _scene(scene_id: str) -> Scene:
 def _video(capture_mode: CaptureMode | None = None) -> VideoArtifact:
     video = VideoArtifact.from_dict(_load("fixture_001_match.json")["video_artifact"])
     if capture_mode is not None:
-        video = dataclasses.replace(video, capture_mode=capture_mode)
+        video = VideoArtifact.from_dict({**video.to_dict(), "capture_mode": capture_mode})
     return video
 
 
@@ -292,7 +291,7 @@ def test_observer_replay_blocks_enemy_count_and_holds() -> None:
 
 def test_calibration_mismatch_holds_with_reason() -> None:
     scene = _scene("fixture_001_s01")
-    video = dataclasses.replace(_video(), width=2560, height=1440)
+    video = VideoArtifact.from_dict({**_video().to_dict(), "width": 2560, "height": 1440})
     _, features, analysis, _ = _run(scene, video)
     assert features.missing_reasons["nearby_ally_count"] == "calibration_mismatch"
     assert analysis.hold_reason == HOLD_VISION_UNAVAILABLE
