@@ -14,6 +14,8 @@
 
 ## 담당자별 진행 상황
 
+[이종수 작업순서](docs/WORK_PLAN_B.md) · [오동경 작업순서](docs/WORK_PLAN_A.md)
+
 [개발 가이드](docs/DEVELOPMENT_GUIDE.md)에서 공통 스키마, DB 관계도, API 6개, 분석 기준과 Git 규칙을 확인한다. [확장 계획](docs/FUTURE_PLAN.md)은 MVP 이후 검토한다.
 
 **1주차 목표**는 합성 경기 한 건을 읽고 장면별 판단과 근거를 리포트로 저장한 뒤, 같은 입력으로 같은 결과가 나오는지 확인하는 것이다.
