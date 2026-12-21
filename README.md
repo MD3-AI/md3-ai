@@ -67,6 +67,22 @@
 
 저장소 전체를 원하는 위치에 내려받고 `setup_env.py`를 실행한다. 경로를 직접 수정할 필요는 없다. 저장소를 옮겼다면 설치 파일을 다시 실행해 새 위치를 등록한다. 기본 실행에는 `.env`가 필요 없다. `DATABASE_URL`과 `ARTIFACT_ROOT`의 상대 경로는 저장소 루트를 기준으로 해석한다. 개인별 절대 경로는 로컬 `.env`에만 둔다.
 
+## 개발 메뉴
+
+최초 설치 후 VS Code에서 `chronos312`를 선택하고 [run.py](run.py)를 열어 ▶ 버튼을 누른다. 처음에는 **1번 환경 점검 → 9번 임시 분석** 순서로 각각 실행한다. 메뉴는 한 번에 한 작업을 실행하고 종료한다.
+
+| 번호 | 터미널 명령 | 동작 |
+| --- | --- | --- |
+| 1 | `python run.py doctor` | Python·패키지 버전, 설정, 합성 입력과 기존 SQLite DB 점검 |
+| 2 | `python run.py demo` | 합성 경기 등록과 분석. 실행할 때마다 새 분석 이력 저장 |
+| 3 | `python run.py server` | 로컬 API 시작. Ctrl+C로 종료 |
+| 4 | `python run.py status` | 테이블별 저장 건수 조회 |
+| 5 | `python run.py init` | 없는 테이블 생성. 기존 데이터 유지 |
+| 6 | `python run.py import` | 합성 경기만 등록. 같은 원본은 재사용 |
+| 7 | `python run.py test` | 전체 테스트 실행 |
+| 8 | `python run.py lint` | Ruff 코드 검사 |
+| 9 | `python run.py trial` | 새 임시 DB에서 합성 분석 후 임시 DB 폐기 |
+
 ## 합성 경기 한 건 실행하기
 
 설치 후 저장소 루트에서 아래 명령을 실행한다.

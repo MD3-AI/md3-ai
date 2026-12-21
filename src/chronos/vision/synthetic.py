@@ -66,8 +66,8 @@ def render_synthetic_minimap_frame(
     # Draw neutral dark-green abstract map canvas and grid inside ROI.
     cv2.rectangle(frame, (roi.x, roi.y), (roi.x2 - 1, roi.y2 - 1), (28, 42, 32), thickness=-1)
     for frac in (0.25, 0.5, 0.75):
-        gx = roi.x + int(round(roi.width * frac))
-        gy = roi.y + int(round(roi.height * frac))
+        gx = roi.x + round(roi.width * frac)
+        gy = roi.y + round(roi.height * frac)
         cv2.line(frame, (gx, roi.y), (gx, roi.y2 - 1), (45, 58, 48), thickness=1)
         cv2.line(frame, (roi.x, gy), (roi.x2 - 1, gy), (45, 58, 48), thickness=1)
 
@@ -79,8 +79,8 @@ def render_synthetic_minimap_frame(
         )
         if not px_res.ok or px_res.location is None or px_res.location.x is None or px_res.location.y is None:
             raise ValueError(f"invalid synthetic marker coordinate: {marker.center_norm}")
-        cx = int(round(px_res.location.x))
-        cy = int(round(px_res.location.y))
+        cx = round(px_res.location.x)
+        cy = round(px_res.location.y)
         color = ALLY_BGR if marker.label == "ally_icon" else ENEMY_BGR
         cv2.circle(frame, (cx, cy), marker.radius_px, color, thickness=-1)
 

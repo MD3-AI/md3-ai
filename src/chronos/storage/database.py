@@ -1,8 +1,10 @@
 """SQLite 저장소. 원본 ID는 JSON 안에 유지하고 내부 키로 UUID를 쓴다."""
 
 import json
+import os
 from uuid import NAMESPACE_URL, uuid5
 
+from dotenv import load_dotenv
 from sqlalchemy import (
     JSON,
     Column,
@@ -18,7 +20,7 @@ from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.engine import make_url
 
 from chronos.collectors.fixture import Fixture
-from chronos.paths import project_path
+from chronos.paths import ROOT, project_path
 
 NS = uuid5(NAMESPACE_URL, "https://github.com/MD3-AI/md3-ai/chronos/v1")
 
@@ -69,7 +71,12 @@ evidence = payload_table(
 reports = payload_table("reports", key("run_id", "analysis_runs.run_id"))
 
 
-def open_db(url):
+def database_url():
+    load_dotenv(ROOT / ".env")
+    return os.getenv("DATABASE_URL") or "sqlite:///data/chronos.db"
+
+
+def sqlite_url(url):
     parsed = make_url(url)
     if parsed.get_backend_name() != "sqlite":
         raise ValueError("SQLite만 지원합니다")
@@ -79,15 +86,29 @@ def open_db(url):
         and not parsed.query.get("uri")
     ):
         db_path = project_path(parsed.database)
-        db_path.parent.mkdir(parents=True, exist_ok=True)
         parsed = parsed.set(database=str(db_path))
+    return parsed
+
+
+def open_db(url, *, initialize=True):
+    parsed = sqlite_url(url)
+    if (
+        parsed.database
+        and parsed.database != ":memory:"
+        and not parsed.query.get("uri")
+    ):
+        if initialize:
+            project_path(parsed.database).parent.mkdir(parents=True, exist_ok=True)
+        elif not project_path(parsed.database).is_file():
+            raise FileNotFoundError("DB 미생성. demo 또는 init 실행 시 생성됩니다.")
     engine = create_engine(parsed)
 
     @event.listens_for(engine, "connect")
     def foreign_keys(connection, _):
         connection.execute("PRAGMA foreign_keys=ON")
 
-    metadata.create_all(engine)
+    if initialize:
+        metadata.create_all(engine)
     return engine
 
 

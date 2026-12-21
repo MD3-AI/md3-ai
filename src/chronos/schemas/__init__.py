@@ -41,9 +41,9 @@ from chronos.schemas.validation import (
 
 __all__ = [
     "ALLOWED_DECISION_VISIBILITIES",
-    "AlternativeAction",
     "MIN_ALTERNATIVES_WHEN_NOT_HELD",
-    "cap_vision_evidence_visibility",
+    "SCHEMA_VERSION",
+    "AlternativeAction",
     "AnalysisEvidence",
     "CaptureMode",
     "ConfidenceLevel",
@@ -57,7 +57,6 @@ __all__ = [
     "MatchRecord",
     "MatchReport",
     "ParticipantRecord",
-    "SCHEMA_VERSION",
     "Scene",
     "SceneReport",
     "SceneType",
@@ -70,6 +69,7 @@ __all__ = [
     "Visibility",
     "VisionDetection",
     "VisionResult",
+    "cap_vision_evidence_visibility",
     "check_decision_evidence_eligibility",
     "default_visibility_for_capture_mode",
     "partition_evidence_for_decision",

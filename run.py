@@ -1,0 +1,184 @@
+"""Chronos Coach 개발 메뉴. VS Code에서 chronos312를 선택하고 실행한다."""
+
+import argparse
+import os
+import platform
+import shutil
+import sqlite3
+import subprocess
+import sys
+from importlib.metadata import PackageNotFoundError, version
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from setup_env import NAME, PACKAGES, ROOT, VERSION
+
+MENU = {
+    "doctor": "개발환경 점검",
+    "demo": "합성 경기 분석 및 결과 저장",
+    "server": "로컬 API 서버 실행",
+    "status": "DB 저장 현황",
+    "init": "DB 테이블 생성",
+    "import": "합성 경기 등록",
+    "test": "전체 테스트 (임시 DB)",
+    "lint": "코드 검사",
+    "trial": "새 임시 DB에서 합성 분석 (종료 시 폐기)",
+}
+
+
+def doctor():
+    print(f"저장소  {ROOT}\nPython  {sys.executable}\n환경    {Path(sys.prefix).name}")
+    print(
+        f"시스템  {platform.system()} {platform.machine()} / CPU {os.cpu_count()} 스레드"
+    )
+    print("FFmpeg CLI", shutil.which("ffmpeg") or "미확인 (선택)")
+    print("NVIDIA 도구", shutil.which("nvidia-smi") or "미확인 (선택)")
+    checks = [("Python", platform.python_version(), VERSION)]
+    for spec in PACKAGES:
+        name, expected = spec.split("==")
+        try:
+            actual = version(name)
+        except PackageNotFoundError:
+            actual = "미설치"
+        checks.append((name, actual, expected))
+    ok = True
+    for name, actual, expected in checks:
+        if actual != expected:
+            ok = False
+            print(f"[확인] {name} {actual} (필요 버전 {expected})")
+        else:
+            print(f"[OK] {name} {actual}")
+    if not ok:
+        print(f"VS Code에서 {NAME} 선택 후 필요한 경우 setup_env.py를 실행하세요.")
+        return 1
+    from chronos.collectors.fixture import load_fixture
+    from chronos.storage.database import database_url, sqlite_url
+    from chronos.vision import load_vision_calibration
+
+    load_fixture()
+    load_vision_calibration("configs/vision/minimap_1080p_default.yaml")
+    print("[OK] 합성 경기 및 미니맵 설정")
+    url = sqlite_url(database_url())
+    if url.database and url.database != ":memory:" and not url.query.get("uri"):
+        db = Path(url.database)
+        if db.is_file():
+            from contextlib import closing
+
+            with closing(sqlite3.connect(db.as_uri() + "?mode=ro", uri=True)) as conn:
+                if conn.execute("PRAGMA quick_check").fetchone() != ("ok",):
+                    print("[확인] DB 무결성 오류")
+                    return 1
+            print("[OK] SQLite", db)
+        else:
+            print("[안내] DB 미생성. demo 또는 init 실행 시 생성됩니다.")
+    return subprocess.call([sys.executable, "-m", "pip", "check"])
+
+
+def database_task(command, url=None):
+    from sqlalchemy import func, select
+
+    from chronos.collectors.fixture import load_fixture
+    from chronos.pipeline.offline import run_analysis
+    from chronos.storage.database import (
+        database_url,
+        metadata,
+        open_db,
+        reports,
+        runs,
+        save_match,
+    )
+
+    if command == "trial":
+        with TemporaryDirectory(prefix="chronos-trial-") as tmp:
+            return database_task("demo", f"sqlite:///{Path(tmp) / 'trial.db'}")
+    engine = open_db(url or database_url(), initialize=command != "status")
+    try:
+        print("SQLite", engine.url.database)
+        if command == "init":
+            print(f"테이블 {len(metadata.tables)}개 준비 완료")
+            return
+        if command == "status":
+            from sqlalchemy import inspect
+
+            existing = set(inspect(engine).get_table_names())
+            with engine.connect() as db:
+                for name, table in metadata.tables.items():
+                    if name not in existing:
+                        print(f"{name:18} 미생성")
+                        continue
+                    print(
+                        f"{name:18} {db.scalar(select(func.count()).select_from(table))}건"
+                    )
+            return
+        mid = save_match(engine, load_fixture())
+        print("경기 ID", mid)
+        if command == "import":
+            return
+        rid = run_analysis(engine, mid)
+        with engine.connect() as db:
+            state = db.scalar(select(runs.c.data).where(runs.c.run_id == rid))
+            report = db.scalar(select(reports.c.data).where(reports.c.run_id == rid))
+        print("실행 ID", rid, "상태", state["status"])
+        for scene in report["scenes"]:
+            summary = (
+                "판단 보류 - " + scene["hold_reason"]
+                if scene["judgment_held"]
+                else f"대안 {len(scene['alternatives'])}개"
+            )
+            print(f"  {scene['scene_id']} | {summary}")
+            for alt in scene["alternatives"]:
+                print("   -", alt["action"], alt["why"])
+        for warning in dict.fromkeys(report["warnings"]):
+            print("[주의]", warning)
+    finally:
+        engine.dispose()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("command", choices=MENU, nargs="?")
+    command = parser.parse_args().command
+    if not command:
+        print("\nChronos Coach | 개발 메뉴")
+        options = {str(i): name for i, name in enumerate(MENU, 1)}
+        for i, name in options.items():
+            print(f"  {i}. {MENU[name]} ({name})")
+        choice = input("번호 선택 (0 종료) > ").strip()
+        if choice == "0":
+            return 0
+        if choice not in options:
+            parser.error("메뉴에 표시된 번호를 선택하세요.")
+        command = options[choice]
+    if command == "doctor":
+        return doctor()
+    tools = {
+        "server": [
+            "uvicorn",
+            "chronos.api.main:app",
+            "--host",
+            "127.0.0.1",
+            "--port",
+            "8000",
+        ],
+        "test": ["pytest", "tests", "-q", "-p", "no:cacheprovider"],
+        "lint": ["ruff", "check", "src", "tests", "scripts", "setup_env.py", "run.py"],
+    }
+    if command in tools:
+        return subprocess.call([sys.executable, "-m", *tools[command]], cwd=ROOT)
+    try:
+        database_task(command)
+    except FileNotFoundError as exc:
+        sys.exit(str(exc))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.path.insert(0, str(ROOT / "src"))
+    if not sys.stdout.isatty():
+        sys.stdout.reconfigure(encoding="utf-8")
+    try:
+        sys.exit(main())
+    except KeyboardInterrupt:
+        sys.exit(130)
+    except ImportError as exc:
+        sys.exit(f"{exc}\n{NAME} 인터프리터를 선택하거나 setup_env.py를 실행하세요.")

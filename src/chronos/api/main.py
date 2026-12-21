@@ -1,18 +1,22 @@
 """합성 경기 분석용 로컬 API."""
 
-import os
 from contextlib import asynccontextmanager
 from typing import Literal
 
-from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import select
 
 from chronos.collectors.fixture import load_fixture
-from chronos.paths import ROOT
 from chronos.pipeline.offline import AnalysisFailed, run_analysis
-from chronos.storage.database import matches, open_db, reports, runs, save_match
+from chronos.storage.database import (
+    database_url,
+    matches,
+    open_db,
+    reports,
+    runs,
+    save_match,
+)
 
 
 class ImportMatch(BaseModel):
@@ -23,10 +27,7 @@ class ImportMatch(BaseModel):
 def create_app(url=None):
     @asynccontextmanager
     async def lifespan(app):
-        load_dotenv(ROOT / ".env")
-        engine = open_db(
-            url or os.getenv("DATABASE_URL") or "sqlite:///data/chronos.db"
-        )
+        engine = open_db(url or database_url())
         app.state.engine = engine
         try:
             yield
