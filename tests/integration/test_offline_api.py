@@ -7,8 +7,8 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select
 
+from chronos.agents import coach
 from chronos.api.main import create_app
-from chronos.pipeline import offline
 from chronos.storage.database import metadata, runs
 
 
@@ -38,7 +38,13 @@ def test_reimport_and_reanalysis(db_dir):
             result = client.get(f"/analyses/{rid}").json()
             assert result["status"] == "partial"
             assert result["report"]["is_synthetic_validation"]
+            cards = result["coaching"]
+            assert [card["mode"] for card in cards] == ["compare", "hold", "hold"]
+            assert all(not card["choices"] for card in cards[1:])
             scenes = result["report"]["scenes"]
+            assert [card["scene_id"] for card in cards] == [
+                scene["scene_id"] for scene in scenes
+            ]
             assert [s["judgment_held"] for s in scenes] == [False, True, True]
             assert len(scenes[0]["alternatives"]) == 2
             results.append(scenes)
@@ -82,7 +88,7 @@ def test_rollback_on_invalid_evidence(db_dir, monkeypatch):
         # 첫 장면이 저장된 뒤 두 번째 장면에서 실패해도 전체 실행을 롤백한다.
         checks = iter([[], ["invalid"]])
         monkeypatch.setattr(
-            offline, "validate_scene_report_evidence", lambda *args: next(checks)
+            coach, "validate_scene_report_evidence", lambda *args: next(checks)
         )
         response = client.post(f"/matches/{mid}/analyses")
         assert response.status_code == 500

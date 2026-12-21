@@ -6,6 +6,7 @@ from uuid import uuid4
 
 from sqlalchemy import select
 
+from chronos.agents.coach import build_card
 from chronos.analysis import analyze_scene
 from chronos.collectors.fixture import Fixture
 from chronos.features import build_scene_features
@@ -15,7 +16,6 @@ from chronos.schemas import (
     MatchReport,
     SceneReport,
     VerificationStatus,
-    validate_scene_report_evidence,
 )
 from chronos.storage.database import (
     data_id,
@@ -28,7 +28,7 @@ from chronos.storage.database import (
 )
 from chronos.vision import FixtureVisionExtractor, load_vision_calibration
 
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 
 
 class AnalysisFailed(RuntimeError):
@@ -63,10 +63,8 @@ def analyze(scene, video, extractor):
         judgment_held=result.judgment_held,
         hold_reason=result.hold_reason,
     )
-    violations = validate_scene_report_evidence(report, lookup)
-    if violations:
-        raise ValueError(violations)
-    return vision, values, report
+    card = build_card(report, values, lookup)
+    return vision, values, report, card
 
 
 def run_analysis(engine, mid, *, persist_log=True):
@@ -97,14 +95,16 @@ def run_analysis(engine, mid, *, persist_log=True):
             load_vision_calibration(ROOT / "configs/vision/minimap_1080p_default.yaml"),
         )
         output = []
+        cards = []
         warnings = []
         with engine.begin() as db:
             for scene in bundle.scenes:
                 state["stage"] = "analyze"
                 sid = scene_key(mid, scene)
-                vision, values, report = analyze(
+                vision, values, report, card = analyze(
                     scene, bundle.video_artifact, extractor
                 )
+                cards.append(card.model_dump(mode="json"))
                 warnings.extend(vision.warnings)
                 output.append(report)
                 state["stage"] = "store"
@@ -139,6 +139,7 @@ def run_analysis(engine, mid, *, persist_log=True):
                 is_synthetic_validation=True,
             )
             db.execute(reports.insert().values(run_id=rid, data=report.to_dict()))
+            state["coaching"] = cards
             state["stage"] = "done"
             update(db, "partial" if warnings else "completed")
     except Exception as exc:

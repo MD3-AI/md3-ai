@@ -77,6 +77,7 @@ def doctor():
 def database_task(command, url=None):
     from sqlalchemy import func, select
 
+    from chronos.agents.coach import CoachingCard
     from chronos.collectors.fixture import load_fixture
     from chronos.pipeline.offline import run_analysis
     from chronos.storage.database import (
@@ -119,15 +120,9 @@ def database_task(command, url=None):
             state = db.scalar(select(runs.c.data).where(runs.c.run_id == rid))
             report = db.scalar(select(reports.c.data).where(reports.c.run_id == rid))
         print("실행 ID", rid, "상태", state["status"])
-        for scene in report["scenes"]:
-            summary = (
-                "판단 보류 - " + scene["hold_reason"]
-                if scene["judgment_held"]
-                else f"대안 {len(scene['alternatives'])}개"
-            )
-            print(f"  {scene['scene_id']} | {summary}")
-            for alt in scene["alternatives"]:
-                print("   -", alt["action"], alt["why"])
+        print("합성 경기 연습 · 인원은 관측 기준이며 결과를 보장하지 않습니다.")
+        for card in state["coaching"]:
+            print(CoachingCard.model_validate(card).render())
         for warning in dict.fromkeys(report["warnings"]):
             print("[주의]", warning)
     finally:
@@ -153,7 +148,9 @@ def main():
             command = options.get(choice, choice)
             if command in MENU:
                 break
-            print(f"1~{len(options)} 중 한 번호 또는 명령어를 입력하세요. 예: 1 또는 doctor")
+            print(
+                f"1~{len(options)} 중 한 번호 또는 명령어를 입력하세요. 예: 1 또는 doctor"
+            )
     if command == "doctor":
         return doctor()
     if command == "server":
