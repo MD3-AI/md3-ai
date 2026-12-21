@@ -2,7 +2,7 @@
 
 NOTE (ADR-001): Implemented with Python standard-library dataclasses and strict
 runtime validation so offline unit tests run before pydantic>=2 is installed in
-the shared chronos311 environment. Field names and validation semantics match
+the shared Python 3.12.10 environment. Field names and validation semantics match
 docs/CHRONOS_COACH_DESIGN.md Section 5 and include the proposed `capture_mode`
 extension for Fog-of-War visibility verification (pending Role B review).
 

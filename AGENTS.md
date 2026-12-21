@@ -26,7 +26,7 @@
 
 ## 초기 구현 순서 (가장 중요한 선행 작업)
 
-1. 저장소 및 Python 3.11 개발 환경 설정; 비밀값 없는 `.env.example`, `.gitignore`, `pyproject.toml`, `README.md` 및 테스트 구조.
+1. 저장소 및 Python 3.12.10 개발 환경 설정; 비밀값 없는 `.env.example`, `.gitignore`, `pyproject.toml`, `README.md` 및 테스트 구조.
 2. 공통 Pydantic 계약(`MatchRecord`, `EventRecord`, `Scene`, `Evidence`, `FeatureSet`, `AnalysisEvidence`, `SceneReport`, `MatchReport`), fixture, ID/시각/좌표 및 가용성 규칙 확정.
 3. SQLite repository + fixture collector + 정규화/scene selection + 규칙 baseline + deterministic report, 오프라인 통합 테스트.
 4. 회사 정책/키/권한 확인 뒤 Riot adapter와 영상 입력·동기화·비전 feature extractor 연결. fixture 경로 유지.

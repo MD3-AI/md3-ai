@@ -5,16 +5,8 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "chronos-coach"
 version = "0.1.0"
-requires-python = ">=3.11"
-# ──[합의 필요 #1] 두 PC 개발 환경 맞추기 ───────────────────────────────
-# 무엇을 정하나: 둘이 똑같은 Python 버전·패키지 버전으로 개발하기
-# 지금 상태:     동경 PC는 Python 3.12에서만 테스트함. 설계서 기준은 3.11(chronos311)
-# 같이 할 일:    1) 각자 conda로 chronos311 만들기
-#                2) 같은 커밋에서 `pip install -e ".[dev]"` → `pytest tests/unit`
-#                3) 둘 다 통과한 패치 버전(예: 3.11.x)과 패키지 버전을 README에 적기
-# 정하면 바꿀 곳: 이 파일의 버전 하한, README "개발 환경 설정"
-# ─────────────────────────────────────────────────────────────────────
-# 실행에 필요한 패키지. 하한은 A 작업 PC(2026-12-18)에서 테스트가 통과한 버전 기준이다.
+# 팀 기준은 setup_env.py에 기록한다. 이후 3.12 패치도 설치 가능하다.
+requires-python = ">=3.12.10,<3.13"
 dependencies = [
     # 영상 프레임 처리, 미니맵 영역 자르기, 색 기반 아이콘 탐지 (src/chronos/vision/)
     # GUI 기능이 빠진 headless 판을 쓴다: 서버/CI에서 화면 없이 설치·실행되기 때문.

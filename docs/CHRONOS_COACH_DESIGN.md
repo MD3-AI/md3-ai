@@ -131,7 +131,7 @@ chronos-coach/
 
 | 계층 | MVP | 확장 |
 | --- | --- | --- |
-| 실행 | Python 3.11 가상환경, VS Code, Git | Docker, CI/CD |
+| 실행 | Python 3.12.10 가상환경, VS Code, Git | Docker, CI/CD |
 | API/DB | FastAPI, Pydantic v2, SQLite, SQLAlchemy | PostgreSQL, 마이그레이션, 작업 큐 |
 | 영상 | FFmpeg/OpenCV, 작은 YOLO 모델 | ByteTrack, OCR, CNN/ResNet, VLM |
 | ML | 규칙 기반 baseline | LightGBM/XGBoost, SHAP, TCN/LSTM |
@@ -490,7 +490,7 @@ MVP 필수: fixture로 오프라인 동작, 허가된 실제 입력 확보 가�
 팀원 A와 B가 같은 저장소를 clone 후 다음 순서를 실행한다. 이 ZIP은 설계 문서이므로 아래 명령어는 초기 폴더를 구축한 뒤 수행하는 계획이다. 실행 가능한 서버/모델/테스트 코드가 아직 포함되어 있지 않다.
 
 1. VS Code로 추출한 폴더 열기, Git 초기화/공통 repo 연결. AGENTS.md와 이 문서 읽기.
-2. 개발 환경 이름 `chronos311`로 Python 3.11 환경 생성(Conda 예시: `conda create -n chronos311 python=3.11`, `conda activate chronos311`). VS Code Python interpreter 선택.
+2. 개발 환경 이름 `chronos312`로 Python 3.12.10 환경 생성(Conda에서 `conda create --override-channels -c conda-forge -n chronos312 python=3.12.10 pip`, `conda activate chronos312`). VS Code Python interpreter 선택.
 3. B: Python 프로젝트 설정, `.env.example`, `.gitignore`, `src/chronos/schemas`, fixture collector, SQLite, FastAPI health 엔드포인트, 테스트 코드 초기화. A: 영상/비전 Adapter interface, 간단 추출 및 fixture 기반 vision output 생성.
 4. 두 사람이 공통 contract를 합의한 후 첫 PR. 실제 비밀키를 저장하지 않고 mock/fixture로 테스트한다.
 5. 라이엇 정책 및 접근성 기술 검증 티켓(A/B 공동) 생성. 허가된 실제 데이터 확보 전까지 fixture로 개발 지속.
@@ -499,8 +499,8 @@ MVP 필수: fixture로 오프라인 동작, 허가된 실제 입력 확보 가�
 예시 실행 목표(해당 패키지/명령이 구현된 이후):
 
 ```powershell
-conda activate chronos311
-python -m pip install -e ".[dev]"
+conda activate chronos312
+python setup_env.py
 python -m pytest tests/unit tests/integration -q
 python -m uvicorn chronos.api.main:app --reload
 ```
