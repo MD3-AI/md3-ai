@@ -4,6 +4,8 @@
 
 ## 담당자별 진행 상황
 
+[개발 가이드](docs/DEVELOPMENT_GUIDE.md)에서 공통 스키마, DB 관계도, API 6개, 분석 기준과 Git 규칙을 확인한다. [확장 계획](docs/FUTURE_PLAN.md)은 MVP 이후 검토한다.
+
 **1주차 목표**는 합성 경기 한 건을 읽고 장면별 판단과 근거를 리포트로 저장한 뒤, 같은 입력으로 같은 결과가 나오는지 확인하는 것이다.
 
 2026-12-21 기준으로 저장소에서 구현과 테스트를 확인한 항목에 체크했다. 이름은 [4주 실행 계획](docs/MVP_PLAN.md)의 담당 범위를 나타낸다.
@@ -19,9 +21,9 @@
 ### 이종수(B) · 데이터 수집과 저장, API와 화면
 
 - [x] [공통 스키마 초안](src/chronos/schemas/contracts.py)과 [근거 검증](src/chronos/schemas/validation.py)을 구현하고 잘못된 입력을 거부하는지 테스트한다.
-- [x] [환경 설치 파일](setup_env.py)을 구성하고 Windows PC 한 대에서 의존성 검사와 단위 테스트 21개를 통과했다.
-- [ ] **다음 작업**으로 [합성 경기](tests/fixtures/fixture_001_match.json)를 읽어 SQLite에 저장하고 같은 경기를 다시 넣어도 중복되지 않는지 확인한다.
-- [ ] FastAPI 상태 확인 경로를 만들고 장면별 판단과 근거 ID를 고정 형식 리포트로 저장한다.
+- [x] [환경 설치 파일](setup_env.py)을 구성하고 Windows PC 한 대에서 의존성 검사와 단위 테스트를 통과했다.
+- [x] [합성 경기](tests/fixtures/fixture_001_match.json)를 읽어 SQLite에 저장하고 같은 경기를 다시 넣어도 중복되지 않는지 확인한다.
+- [x] FastAPI 상태 확인 경로를 만들고 장면별 판단과 근거 ID를 고정 형식 리포트로 저장한다.
 - [ ] 2~3주차에 경기와 영상 시각을 맞추고 장면 자동 선정, 근거 조회, LLM 응답 검증을 연결한다.
 - [ ] 4주차에 React 화면에서 분석 상태, 오류, 판단 근거를 확인할 수 있게 한다.
 
@@ -30,7 +32,7 @@
 - [x] [합성 경기·비전 관측값·기대 결과](tests/fixtures/)를 준비하고 [장면별 테스트](tests/unit/test_features_and_analysis.py)로 판단과 보류 사례를 확인한다.
 - [ ] **먼저** 같은 커밋에서 두 사람 모두 아래 설치 작업을 실행하고 Python·패키지 버전과 테스트 결과를 비교한다.
 - [ ] 스키마 필수값, 누락 표현, 시야 범위와 허용·금지 근거 ID를 상호 검토한다.
-- [ ] 합성 경기 입력부터 리포트 저장까지 두 번 실행해 결과가 같고 중복 저장이 없는지 확인한다.
+- [x] 합성 경기 입력부터 리포트 저장까지 두 번 실행해 결과가 같고 중복 저장이 없는지 확인한다.
 - [ ] 실제 자료 사용 전에 API와 영상의 수집·학습·공유 허용 범위를 확인하고 기록한다.
 - [ ] 4주차에 두 PC에서 데모를 재현하고 [설계서](docs/CHRONOS_COACH_DESIGN.md)의 M01~M10 측정 결과와 미검증 항목을 정리한다.
 
@@ -41,6 +43,11 @@
 | 구성 요소 | 버전 | 용도 |
 | --- | --- | --- |
 | Python | `3.12.10` | 프로젝트 실행 |
+| SQLAlchemy | `2.0.59` | SQLite 저장 및 트랜잭션 |
+| FastAPI / Uvicorn | `0.168.3` / `0.58.0` | 로컬 API |
+| python-dotenv | `1.2.4` | 환경변수 |
+| HTTPX2 / Ruff | `2.18.1` / `0.17.8` | API 테스트 및 코드 검사 |
+| Pydantic | `2.14.4` | 공통 데이터 검증 및 JSON 변환 |
 | numpy | `2.5.5` | 영상 배열과 수치 연산 |
 | opencv-python-headless | `4.14.0.94` | 영상 프레임 처리와 미니맵 분석 |
 | PyYAML | `6.0.5` | YAML 설정 파일 읽기 |
@@ -53,6 +60,22 @@
 3. 터미널에 `SUCCESS`가 표시되면 `Python: Select Interpreter`에서 `chronos312`를 선택한다.
 
 파일 하나만 복사해도 환경 생성과 패키지 설치, 의존성 검사가 가능하다. 저장소 루트에서 실행하면 프로젝트도 설치하고 테스트를 실행한다. 기존 환경은 Python 버전이 일치할 때만 재사용하며 패키지를 지정 버전으로 맞춘다.
+
+## 합성 경기 한 건 실행하기
+
+설치 후 저장소 루트에서 아래 명령을 실행한다.
+
+```bash
+conda activate chronos312
+python -m uvicorn chronos.api.main:app --host 127.0.0.1 --port 8000
+```
+
+1. [로컬 API 문서](http://127.0.0.1:8000/docs)에서 **Try it out**을 선택한다. `GET /health`로 서버와 DB를 확인한다.
+2. `POST /matches`에 `{"match_id":"fixture_001"}`을 보내고 응답의 경기 UUID를 복사한다.
+3. `POST /matches/{match_id}/analyses`에 경기 UUID를 넣어 실행한다. 반환된 `run_id`로 `GET /analyses/{run_id}`를 조회한다.
+4. 영상이 없는 장면이 포함돼 `partial`이 정상이다. 세 장면 중 첫 장면에 대안 2개가 나오고 나머지는 판단을 보류한다. 재분석 이력은 경기 상세 조회에서 확인한다.
+
+기본 DB는 `data/chronos.db`다. 테스트만 하려면 `python -m pytest tests -q`를 실행한다. 통합 테스트는 임시 DB를 사용한다.
 
 ### ROS 등 다른 Python 경로가 쉘에 잡혀 있는 경우
 

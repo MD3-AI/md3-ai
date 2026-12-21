@@ -94,7 +94,8 @@ chronos-coach/
 ├── README.md                  # 사용법, 현재 진행 상태
 ├── docs/
 │   ├── CHRONOS_COACH_DESIGN.md  # 이 문서: 단일 설계 기준
-│   ├── decisions/              # 기술 결정 기록(ADR)
+│   ├── DEVELOPMENT_GUIDE.md    # 개발 기준과 결정 이력
+│   ├── FUTURE_PLAN.md          # 확장 계획
 │   └── policies/               # 데이터/정책 확인 기록
 ├── pyproject.toml              # Python 의존성 및 테스트 설정
 ├── .env.example                # 비밀값 없는 변수 템플릿
@@ -192,14 +193,7 @@ chronos-coach/
 
 근거 단일 항목:
 
-<!--
-[합의 필요 #6] 아래 예시의 "frame_time_ms" 이름 바꾸기
-무엇을 정하나: frame_time_ms가 게임 시간인지 영상 시간인지 이름만 보고 알 수 없다.
-              값(1201500)이 observed_at_ms(1199500)보다 뒤라서 더 헷갈린다.
-제안:         영상 시간이면 "video_time_ms"로 바꾼다 (3.1절 "게임 시간과 영상 시간 분리" 원칙).
-지금 상태:    fixture(tests/fixtures/fixture_001_vision_sample.json)는 이미 video_time_ms로 바꿈.
-              이 설계서는 공동 문서라 합의 후 수정한다.
--->
+영상 프레임은 `video_time_ms`로 표기한다.
 
 ```json
 {
@@ -208,7 +202,7 @@ chronos-coach/
   "match_id": "fixture_001",
   "scene_id": "fixture_001_s01",
   "type": "vision_observation",
-  "source": {"artifact_id": "video_fixture_01", "frame_time_ms": 1201500},
+  "source": {"artifact_id": "video_fixture_01", "video_time_ms": 1201500},
   "observed_at_ms": 1199500,
   "available_at_ms": 1199500,
   "visibility": "team_visible",
@@ -288,6 +282,8 @@ chronos-coach/
 `ev_02` 및 `ev_03`은 각각 실제 행동과 사후 결과를 나타내는 별도의 근거 레코드가 존재한다고 가정한 예시 ID다. 실제 검증기는 존재하지 않는 ID, `decision_ms` 이후의 대안 판단 근거, 허용되지 않은 출처, 고정되지 않은 좌표계를 모두 거부해야 한다.
 
 ## 6. 저장소(DB)와 API
+
+> 첫 4주는 [개발 가이드의 DB·API·상태 기준](DEVELOPMENT_GUIDE.md)을 우선한다. 아래 표는 확장 설계다. 초기 구현에서는 경기 등록을 `POST /matches`, 분석 요청을 `POST /matches/{match_id}/analyses`로 통일하고 실행 식별자는 `run_id`를 사용한다. 대기 상태는 `pending`, 일부 결과만 제공할 때는 `partial`을 사용한다.
 
 ### 6.1 SQLite 논리 스키마
 
@@ -487,7 +483,7 @@ MVP 필수: fixture로 오프라인 동작, 허가된 실제 입력 확보 가�
 
 ## 15. 바로 시작하기 — Week 1, Day 1
 
-팀원 A와 B가 같은 저장소를 clone 후 다음 순서를 실행한다. 이 ZIP은 설계 문서이므로 아래 명령어는 초기 폴더를 구축한 뒤 수행하는 계획이다. 실행 가능한 서버/모델/테스트 코드가 아직 포함되어 있지 않다.
+팀원 A와 B가 같은 저장소를 clone 후 다음 순서를 실행한다. 현재 합성 경기 API 실행 방법은 [README](../README.md)를 따른다.
 
 1. VS Code로 추출한 폴더 열기, Git 초기화/공통 repo 연결. AGENTS.md와 이 문서 읽기.
 2. 개발 환경 이름 `chronos312`로 Python 3.12.10 환경 생성(Conda에서 `conda create --override-channels -c conda-forge -n chronos312 python=3.12.10 pip`, `conda activate chronos312`). VS Code Python interpreter 선택.

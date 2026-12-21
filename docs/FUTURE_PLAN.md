@@ -1,9 +1,9 @@
-# ADR-002: 고차원 전략 코칭 확장 방향 (MVP에서는 구조만 준비)
+# 고차원 전략 코칭 확장 방향 (MVP에서는 구조만 준비)
 
 - **날짜**: 2026-12-18
 - **작성자**: 오동경(A)
 - **상태**: Proposed (이종수(B) 검토 및 합의 대기)
-- **관련 문서**: [CHRONOS_COACH_DESIGN.md](../CHRONOS_COACH_DESIGN.md) 2장, 7.3절, 12장, 13장 · [ADR-001](ADR-001-week1-contracts-and-vision-baseline.md)
+- **관련 문서**: [CHRONOS_COACH_DESIGN.md](CHRONOS_COACH_DESIGN.md) 2장, 7.3절, 12장, 13장 · [ADR-001](DEVELOPMENT_GUIDE.md#history)
 
 ## 한눈에 보기
 
