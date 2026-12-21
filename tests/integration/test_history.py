@@ -1,0 +1,99 @@
+"""전적 화면의 데이터 연결을 외부 통신 없이 검증한다."""
+
+import httpx2
+from fastapi.testclient import TestClient
+
+from chronos.api.main import create_app
+
+
+def test_local_search(monkeypatch):
+    monkeypatch.setenv("RIOT_API_ENABLED", "false")
+    client = TestClient(create_app())
+    assert client.get("/").status_code == 200
+    example = client.get("/history/config").json()["example"]
+    rows = client.post("/history", json={"riot_id": example}).json()["matches"]
+    assert len(rows) == 3
+    assert client.post("/history", json={"riot_id": "other#KR1"}).status_code == 503
+    for row in rows[1:]:
+        review = client.post(
+            f"/history/{row['id']}/review", json={"riot_id": example}
+        ).json()
+        assert review["coaching"][0]["mode"] == "hold"
+        assert not review["coaching"][0]["choices"]
+
+
+def test_ranked_search_and_review(monkeypatch):
+    monkeypatch.setenv("RIOT_API_ENABLED", "true")
+    monkeypatch.setenv("RIOT_API_KEY", "local-test-secret")
+
+    def mock(self, path):
+        assert self.headers["X-Riot-Token"] == "local-test-secret"
+        player = {
+            "puuid": "fake-id",
+            "participantId": 3,
+            "kills": 1,
+            "deaths": 2,
+            "assists": 3,
+            "championName": "test",
+            "win": True,
+        }
+        if "by-riot-id" in path:
+            assert "A%20B/KR1" in path
+            data = {"puuid": "fake-id"}
+        elif "by-puuid" in path:
+            data = ["KR_123"]
+        elif path.endswith("/timeline"):
+            data = {
+                "info": {
+                    "participants": [player],
+                    "frames": [
+                        {
+                            "events": [
+                                {
+                                    "timestamp": 100,
+                                    "type": "CHAMPION_KILL",
+                                    "victimId": 5,
+                                },
+                                {
+                                    "timestamp": 3000,
+                                    "type": "CHAMPION_KILL",
+                                    "victimId": 3,
+                                },
+                            ]
+                        }
+                    ],
+                }
+            }
+        else:
+            data = {
+                "info": {
+                    "participants": [player],
+                    "gameDuration": 900,
+                    "queueId": 420,
+                    "gameStartTimestamp": 100000,
+                }
+            }
+        return httpx2.Response(
+            200, json=data, request=httpx2.Request("GET", "https://example.test")
+        )
+
+    client = TestClient(create_app())
+    original = httpx2.Client.get
+
+    def dispatch(self, path, *args, **kwargs):
+        if "X-Riot-Token" in self.headers:
+            return mock(self, path)
+        return original(self, path, *args, **kwargs)
+
+    monkeypatch.setattr(httpx2.Client, "get", dispatch)
+    body = {"riot_id": "A B#KR1"}
+    response = client.post("/history", json=body)
+    assert response.json()["matches"][0]["kda"] == [1, 2, 3]
+    assert "fake-id" not in response.text and "local-test-secret" not in response.text
+    cards = client.post("/history/KR_123/review", json=body).json()["coaching"]
+    assert [c["decision_ms"] for c in cards] == [3000]
+    assert cards[0]["mode"] == "hold"
+    assert (
+        client.post("/history/KR_123/review", json={"riot_id": "wrong"}).status_code
+        == 422
+    )

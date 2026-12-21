@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Chronos Coach · 경기 복기</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#0c1119;color:#eef3fa;font:16px/1.6 "Malgun Gothic",sans-serif;word-break:keep-all}
+main{max-width:1030px;margin:auto;padding:24px}header,.line,form,.row{display:flex;align-items:center;gap:14px}
+header{justify-content:space-between;border-bottom:1px solid #273341;padding-bottom:20px}
+strong{letter-spacing:2px;font-size:15px}b,small,.accent,time{color:#64e4cd}small{letter-spacing:1px}
+.hero{max-width:690px;margin:10vh auto 42px;text-align:center}.active .hero{margin:28px auto}
+h1{font-size:clamp(28px,5vw,46px);letter-spacing:-2px;line-height:1.25;margin:18px 0}
+.active h1,.active .intro{display:none}p{color:#adbdcf}form{margin:30px auto 12px;background:#161f2c;border:1px solid #455975;border-radius:16px;padding:8px 8px 8px 20px}
+input,button{font:inherit;color:inherit}input{min-width:0;flex:1;background:transparent;border:0;padding:10px 0}
+button{cursor:pointer;border:0;border-radius:9px;background:#233246;padding:9px 16px}
+button:hover{filter:brightness(1.18)}button:disabled{opacity:.6;cursor:wait}
+form button{background:#67e7cf;color:#102128;font-weight:bold;padding:12px 22px}
+#example{color:#71e6d2;background:none;font-size:14px}#mode,footer,.note{color:#93a6be;font-size:13px}
+#notice{text-align:center;color:#ffd58a}.grid{display:grid;grid-template-columns: 2fr 3fr;gap:26px}
+h2{font-size:20px}h3{font-size:17px;margin:0 0 10px}article,.row,.empty{border:1px solid #2a3748;background:#131d29;border-radius:14px;padding:20px;margin-bottom:12px}
+.row{text-align:left;width:100%;justify-content:space-between;padding:16px;gap:9px}
+.row[aria-pressed=true]{border-color:#63dec9;background:#142c32}.loss{color:#ff9c9e}
+.row span{display:block}.row .stats{margin-left:auto;text-align:right;font-variant-numeric:tabular-nums}
+article p{color:#d3deed;margin:8px 0}.choice{padding-top:14px;margin-top:16px;border-top:1px solid #304055;font-size:15px}
+.choice p{margin:5px 0}.empty{color:#9eafc3}.tag{margin-left:auto;color:#e9bf7e;font-size:13px}
+footer{margin-top:48px;border-top:1px solid #273341;padding:18px 0}
+[hidden]{display:none!important}@media(max-width:720px){.grid{grid-template-columns:1fr}main{padding:16px}.hero{margin:6vh auto 30px}form{gap:8px;padding-left:12px}form button{padding:10px 14px}strong{font-size:12px}#mode{font-size:11px}}
+</style>
+<main>
+<header><strong><b>◷</b> CHRONOS COACH</strong><span id="mode">연결 확인 중</span></header>
+<section class="hero">
+<div class="intro"><small>LEAGUE OF LEGENDS · KR</small><h1>그 순간, 어떤 선택이 가능했을까?</h1>
+<p>Riot ID로 전적을 검색하고 복기할 경기를 선택하세요.</p></div>
+<form><input id="name" placeholder="게임 이름#태그" aria-label="Riot ID" maxlength="64" required autocomplete="off"><button>전적 검색</button></form>
+<button id="example" type="button" disabled>예제 계정으로 체험하기 →</button>
+<div id="hint" class="note"></div>
+</section>
+<p id="notice" role="status"></p>
+<div class="grid" id="results" hidden>
+<section><h2 id="user"></h2><div id="list"></div><button id="more" hidden>이전 경기 더 보기</button></section>
+<section id="panel" aria-live="polite"></section>
+</div>
+<footer>종료 경기 전용 · 관측할 수 없는 정보는 판단에서 제외합니다. 코칭은 결과를 보장하지 않습니다.<br>
+Chronos Coach isn't endorsed by Riot Games and doesn't reflect the views or opinions of Riot Games or anyone officially involved in producing or managing League of Legends. League of Legends and Riot Games are trademarks or registered trademarks of Riot Games, Inc.</footer>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const form=document.querySelector('form');
+let user='', example='', start=0, revision=0, current=0, sample=false;
+function el(tag,text,cls=''){const n=document.createElement(tag);n.textContent=text;n.className=cls;return n}
+function clock(sec){return Math.floor(sec/60)+':'+String(Math.floor(sec%60)).padStart(2,'0')}
+async function api(path,body){
+ const r=await fetch(path,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{});
+ const data=await r.json();
+ if(!r.ok)throw Error(typeof data.detail==='string'?data.detail:'요청을 처리하지 못했습니다. 입력값과 서버 상태를 확인하세요.');
+ return data
+}
+api('/history/config').then(c=>{
+ example=c.example;$('mode').textContent=c.enabled?'KR · 랭크 전적':'로컬 · 예제 모드';
+ $('example').disabled=false;$('example').textContent=example+' 예제로 체험하기 →';
+ $('hint').textContent=c.enabled?'최근 랭크 전적을 5개씩 조회합니다.':'실제 전적 연결 전입니다. 예제 계정으로 합성 경기 3개를 체험하세요.'
+}).catch(()=>{$('notice').textContent='서버 연결을 확인하세요.'});
+$('example').onclick=()=>{$('name').value=example;form.requestSubmit()};
+form.onsubmit=e=>{
+ e.preventDefault(); user=$('name').value.trim();start=0;current++;
+ $('results').hidden=true;$('list').replaceChildren();$('panel').replaceChildren(el('div','왼쪽 목록에서 경기를 선택하면 자동으로 복기가 시작됩니다.','empty'));
+ load(++revision)
+};
+$('more').onclick=()=>load(revision);
+async function load(token){
+ $('more').disabled=true;$('notice').textContent='전적을 불러오고 있습니다…';
+ try{
+ const data=await api('/history',{riot_id:user,start});
+ if(token!==revision)return;
+ sample=data.sample;
+ $('user').textContent=user+(sample?' · 합성 예제':' · 최근 랭크');
+ if(!data.matches.length&&!start){$('notice').textContent='조회 가능한 랭크 경기가 없습니다.';return}
+ document.body.classList.add('active');$('results').hidden=false;
+ for(const m of data.matches){
+ const row=el('button','','row');row.setAttribute('aria-pressed','false');
+ const desc=el('div',m.champion),stats=el('div',m.kda.join(' / '),'stats');
+ desc.append(el('span',m.queue+' · '+clock(m.duration),'note'));
+ stats.append(el('span',sample?'합성 기록':new Date(m.date).toLocaleDateString('ko-KR'),'note'));
+ row.append(el('b',m.win?'승리':'패배',m.win?'':'loss'),desc,stats,el('span','›'));
+ row.onclick=()=>review(m,row);$('list').append(row)
+ }
+ start+=5;$('more').hidden=!data.more;$('notice').textContent=''
+ }catch(e){if(token===revision)$('notice').textContent=e.message}
+ finally{if(token===revision)$('more').disabled=false}
+}
+async function review(match,row){
+ const ticket=++current, panel=$('panel');
+ document.querySelectorAll('.row').forEach(n=>n.setAttribute('aria-pressed',String(n===row)));
+ panel.replaceChildren(el('div','경기를 분석하고 있습니다…','empty'));
+ if(innerWidth<=720)panel.scrollIntoView({block:'start'});
+ try{
+ let data;
+ if(sample&&match.id==='fixture_001'){
+ const m=await api('/matches',{match_id:match.id});
+ if(ticket!==current)return;
+ const run=await api('/matches/'+m.match_id+'/analyses',{});
+ data=await api('/analyses/'+run.run_id)
+ }else data=await api('/history/'+encodeURIComponent(match.id)+'/review',{riot_id:user});
+ if(ticket!==current)return;
+ panel.replaceChildren(el('h2',match.champion+' · 경기 복기'),el('p',match.id==='fixture_001'?'합성 관측값 기반 부분 분석 · 영상이 없는 장면은 판단을 보류합니다.':'타임라인 기반 부분 분석 · 영상이 없어 전투 판단은 보류합니다. 표시 시각은 사건 발생 시각입니다.','note'));
+ if(!data.coaching.length)panel.append(el('div','내 사망 또는 주요 몬스터 처치 참여 기록이 없습니다.','empty'));
+ for(const card of [...data.coaching].sort((a,b)=>a.decision_ms-b.decision_ms)){
+ const box=el('article',''),head=el('div','','line');
+ head.append(el('time',clock(card.decision_ms/1000)),el('span',card.location),el('span',card.mode==='hold'?'판단 보류':'선택지 비교','tag'));
+ box.append(head,el('p',card.message));
+ for(const a of card.choices){
+ const block=el('div','','choice');
+ block.append(el('h3',a.title),el('p','조건 · '+a.conditions.join(' / ')),el('p','기대 효과 · '+a.benefit),el('p','감수할 점 · '+a.tradeoffs.join(' / ')),el('div','근거 '+a.evidence_ids.join(', ')+' · 신뢰도 '+({medium:'보통',low:'낮음',high:'높음',unknown:'미확인'}[a.confidence]),'note'));
+ box.append(block)
+ }
+ panel.append(box)
+ }
+ }catch(e){if(ticket===current)panel.replaceChildren(el('div',e.message,'empty'))}
+}
+</script>
+</html>

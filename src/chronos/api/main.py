@@ -4,10 +4,13 @@ from contextlib import asynccontextmanager
 from typing import Literal
 
 from fastapi import FastAPI, HTTPException
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import select
 
+from chronos.api.history import router
 from chronos.collectors.fixture import load_fixture
+from chronos.paths import ROOT
 from chronos.pipeline.offline import AnalysisFailed, run_analysis
 from chronos.storage.database import (
     database_url,
@@ -35,6 +38,12 @@ def create_app(url=None):
             engine.dispose()
 
     app = FastAPI(title="Chronos Coach", lifespan=lifespan)
+
+    app.include_router(router)
+
+    @app.get("/", include_in_schema=False)
+    def home():
+        return FileResponse(ROOT / "frontend/index.html")
 
     @app.get("/health")
     def health():
