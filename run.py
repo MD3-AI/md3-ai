@@ -143,12 +143,17 @@ def main():
         options = {str(i): name for i, name in enumerate(MENU, 1)}
         for i, name in options.items():
             print(f"  {i}. {MENU[name]} ({name})")
-        choice = input("번호 선택 (0 종료) > ").strip()
-        if choice == "0":
-            return 0
-        if choice not in options:
-            parser.error("메뉴에 표시된 번호를 선택하세요.")
-        command = options[choice]
+        while True:
+            try:
+                choice = input("번호 또는 명령어 입력 (0 종료) > ").strip().lower()
+            except EOFError:
+                return 0
+            if choice in {"0", "q", "exit"}:
+                return 0
+            command = options.get(choice, choice)
+            if command in MENU:
+                break
+            print(f"1~{len(options)} 중 한 번호 또는 명령어를 입력하세요. 예: 1 또는 doctor")
     if command == "doctor":
         return doctor()
     if command == "server":

@@ -30,7 +30,11 @@ def test_menu_and_demo():
                 },
             ).stdout
 
-        assert "판단 보류" in run("trial")
+        retry = run(choice="\n잘못된입력\n10\n Trial \n")
+        assert retry.count("명령어를 입력하세요") == 3
+        assert "판단 보류" in retry
+        assert "usage:" not in run(choice="0\n")
+        assert "usage:" not in run(choice="")
         assert not db.exists()
         assert not (Path(folder) / "logs").exists()
         assert "9개" in run("init")
