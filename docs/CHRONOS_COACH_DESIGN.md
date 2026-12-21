@@ -476,7 +476,7 @@ MVP 필수: fixture로 오프라인 동작, 허가된 실제 입력 확보 가�
 
 - A: `vision/`, `features/`, `models/`, `analysis/` baseline, 비전 학습/실험. B: `collectors/`, `storage/`, `preprocessing/`, `agents/`, `rag/`, `pipeline/`, `api/`, `frontend/`, LLM 평가/배포.
 - 공통: `schemas/`, `configs/`, 데이터 계약, 장면 정의, 대안 행동 평가 기준, 시스템 통합. 공통 변경은 양쪽 review.
-- Git: `main`은 동작 상태(직접 push 지양). `feat/a-vision...`, `feat/b-api...`, `fix/...` 브랜치 → PR → 상대방 리뷰 → 테스트 → merge. 주차마다 데모 및 ADR/이슈 업데이트.
+- Git은 `main` 하나만 사용한다. 원격 변경을 확인하고 테스트 후 `main`에 직접 푸시한다. 별도 브랜치를 만들지 않는다.
 - GitHub Issues: acceptance criterion, 담당, 의존성, 테스트/실험 결과를 기재. 큰 작업은 1~2일 규모 이슈로 쪼갠다.
 - 추론/학습 및 fixture는 분리. 모델 없으면 학습 완료라고 표시하지 않고 stub 명시. pytest 단위, 통합, e2e 순차. CI는 GPU/비밀값 없이 fixture 테스트 우선.
 - 코드 스타일: 타입 힌트, 명확한 모듈 인터페이스, 구조화 로그, 모델 및 데이터 버전, 예외 상태 처리. 커밋 메시지 `feat:`, `fix:`, `test:`, `docs:` 권장.
@@ -488,7 +488,7 @@ MVP 필수: fixture로 오프라인 동작, 허가된 실제 입력 확보 가�
 1. VS Code로 추출한 폴더 열기, Git 초기화/공통 repo 연결. AGENTS.md와 이 문서 읽기.
 2. 개발 환경 이름 `chronos312`로 Python 3.12.10 환경 생성(Conda에서 `conda create --override-channels -c conda-forge -n chronos312 python=3.12.10 pip`, `conda activate chronos312`). VS Code Python interpreter 선택.
 3. B: Python 프로젝트 설정, `.env.example`, `.gitignore`, `src/chronos/schemas`, fixture collector, SQLite, FastAPI health 엔드포인트, 테스트 코드 초기화. A: 영상/비전 Adapter interface, 간단 추출 및 fixture 기반 vision output 생성.
-4. 두 사람이 공통 contract를 합의한 후 첫 PR. 실제 비밀키를 저장하지 않고 mock/fixture로 테스트한다.
+4. 두 사람이 공통 계약을 검토한 후 `main`에 반영한다. 실제 비밀키를 저장하지 않고 mock/fixture로 테스트한다.
 5. 라이엇 정책 및 접근성 기술 검증 티켓(A/B 공동) 생성. 허가된 실제 데이터 확보 전까지 fixture로 개발 지속.
 6. 첫 번째 목표: `fixture match -> scenes -> baseline -> deterministic report -> 저장` 오프라인 CLI smoke test. 그 다음 실제 API, 영상/YOLO, LLM을 하나씩 연결한다.
 
