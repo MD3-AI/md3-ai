@@ -9,7 +9,8 @@ from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import select
 
-from chronos.collectors.fixture import ROOT, load_fixture
+from chronos.collectors.fixture import load_fixture
+from chronos.paths import ROOT
 from chronos.pipeline.offline import AnalysisFailed, run_analysis
 from chronos.storage.database import matches, open_db, reports, runs, save_match
 
@@ -24,7 +25,7 @@ def create_app(url=None):
     async def lifespan(app):
         load_dotenv(ROOT / ".env")
         engine = open_db(
-            url or os.getenv("DATABASE_URL", f"sqlite:///{ROOT / 'data/chronos.db'}")
+            url or os.getenv("DATABASE_URL") or "sqlite:///data/chronos.db"
         )
         app.state.engine = engine
         try:

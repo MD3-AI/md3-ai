@@ -15,6 +15,7 @@ from typing import Any
 import cv2
 import numpy as np
 
+from chronos.paths import project_path
 from chronos.schemas import (
     CaptureMode,
     ConfidenceLevel,
@@ -188,7 +189,7 @@ class FixtureVisionExtractor:
         fixture_path: str | Path,
         calibration: MinimapCalibrationConfig,
     ) -> None:
-        self._fixture_path = Path(fixture_path)
+        self._fixture_path = project_path(fixture_path)
         self._calibration = calibration
         with self._fixture_path.open("r", encoding="utf-8") as handle:
             self._data: dict[str, Any] = json.load(handle)

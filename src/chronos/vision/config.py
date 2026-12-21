@@ -8,6 +8,8 @@ from typing import Any
 
 import yaml
 
+from chronos.paths import project_path
+
 
 class VisionConfigError(ValueError):
     """Raised when a vision calibration configuration is invalid."""
@@ -89,7 +91,7 @@ class MinimapCalibrationConfig:
 
 def load_vision_calibration(path: str | Path) -> MinimapCalibrationConfig:
     """Load and validate a YAML vision calibration config."""
-    config_path = Path(path)
+    config_path = project_path(path)
     with config_path.open("r", encoding="utf-8") as handle:
         raw: dict[str, Any] = yaml.safe_load(handle)
     if not isinstance(raw, dict):

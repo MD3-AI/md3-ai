@@ -1,10 +1,10 @@
 """로컬 합성 경기만 읽는다."""
 
-from pathlib import Path
 from typing import Literal
 
 from pydantic import model_validator
 
+from chronos.paths import FIXTURES
 from chronos.schemas.contracts import (
     Contract,
     EventRecord,
@@ -12,9 +12,6 @@ from chronos.schemas.contracts import (
     Scene,
     VideoArtifact,
 )
-
-ROOT = Path(__file__).resolve().parents[3]
-FIXTURES = ROOT / "tests/fixtures"
 
 
 class Fixture(Contract):

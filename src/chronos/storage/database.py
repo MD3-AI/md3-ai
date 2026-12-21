@@ -1,7 +1,6 @@
 """SQLite 저장소. 원본 ID는 JSON 안에 유지하고 내부 키로 UUID를 쓴다."""
 
 import json
-from pathlib import Path
 from uuid import NAMESPACE_URL, uuid5
 
 from sqlalchemy import (
@@ -19,6 +18,7 @@ from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.engine import make_url
 
 from chronos.collectors.fixture import Fixture
+from chronos.paths import project_path
 
 NS = uuid5(NAMESPACE_URL, "https://github.com/MD3-AI/md3-ai/chronos/v1")
 
@@ -73,8 +73,14 @@ def open_db(url):
     parsed = make_url(url)
     if parsed.get_backend_name() != "sqlite":
         raise ValueError("SQLite만 지원합니다")
-    if parsed.database:
-        Path(parsed.database).parent.mkdir(parents=True, exist_ok=True)
+    if (
+        parsed.database
+        and parsed.database != ":memory:"
+        and not parsed.query.get("uri")
+    ):
+        db_path = project_path(parsed.database)
+        db_path.parent.mkdir(parents=True, exist_ok=True)
+        parsed = parsed.set(database=str(db_path))
     engine = create_engine(parsed)
 
     @event.listens_for(engine, "connect")

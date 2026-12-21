@@ -91,3 +91,21 @@ def test_rollback_on_invalid_evidence(db_dir, monkeypatch):
                     db.scalar(select(func.count()).select_from(metadata.tables[name]))
                     == 0
                 )
+
+
+def test_relative_paths_ignore_working_directory(db_dir, monkeypatch):
+    from chronos import paths
+    from chronos.vision import load_vision_calibration
+
+    monkeypatch.chdir(db_dir)
+    config = load_vision_calibration("configs/vision/minimap_1080p_default.yaml")
+    assert config.frame_width == 1920
+    root = db_dir / "다른 사용자" / "project copy"
+    monkeypatch.setattr(paths, "ROOT", root)
+    monkeypatch.setenv("DATABASE_URL", "sqlite:///./data/chronos.db")
+    monkeypatch.setenv("ARTIFACT_ROOT", "./artifacts")
+    assert paths.artifact_root() == root / "artifacts"
+    with TestClient(create_app()) as client:
+        assert client.get("/health").status_code == 200
+        assert (root / "data/chronos.db").is_file()
+        assert not (db_dir / "data").exists()

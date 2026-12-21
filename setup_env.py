@@ -29,10 +29,23 @@ def main():
     os.environ.pop("PYTHONHOME", None)
     os.environ["PYTHONNOUSERSITE"] = "1"
     binary = "Scripts/conda.exe" if os.name == "nt" else "bin/conda"
-    conda = os.getenv("CONDA_EXE") or shutil.which(Path(binary).name)
+    conda = os.getenv("CONDA_EXE")
+    if not conda or not Path(conda).is_file():
+        conda = shutil.which(Path(binary).name)
     if not conda:
+        roots = [Path.home(), Path(sys.prefix), Path(sys.prefix).parent.parent]
+        if os.name == "nt":
+            roots.extend(
+                Path(os.environ[k])
+                for k in ("ProgramData", "LOCALAPPDATA", "ProgramFiles")
+                if os.getenv(k)
+            )
+        else:
+            roots.append(Path("/opt"))
         paths = (
-            Path.home() / d / binary for d in ("anaconda3", "miniconda3", "miniforge3")
+            root / d / binary
+            for root in roots
+            for d in ("", "anaconda3", "miniconda3", "miniforge3", "conda")
         )
         conda = next((p for p in paths if p.is_file()), None)
     if not conda:
@@ -70,6 +83,7 @@ def main():
 
 
 def install():
+    os.chdir(ROOT)
     if Path(sys.prefix).name != NAME or sys.version.split()[0] != VERSION:
         sys.exit(f"{NAME} 환경에 Python {VERSION}이 필요합니다.")
     python = [sys.executable, "-m"]

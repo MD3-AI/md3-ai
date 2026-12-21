@@ -6,8 +6,9 @@ from uuid import uuid4
 from sqlalchemy import select
 
 from chronos.analysis import analyze_scene
-from chronos.collectors.fixture import FIXTURES, ROOT, Fixture
+from chronos.collectors.fixture import Fixture
 from chronos.features import build_scene_features
+from chronos.paths import FIXTURES, ROOT
 from chronos.schemas import (
     MatchReport,
     SceneReport,
