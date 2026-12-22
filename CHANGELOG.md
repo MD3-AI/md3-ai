@@ -11,6 +11,7 @@
 - **검증** — 문서만 변경, `git diff --check` 통과. 성능 관련 내용은 모두 미실측 예상으로 표시. 이 PC 사양 확인(별도 GPU 없음, Windows용 파이썬·FFmpeg·OBS 미설치).
 - **팀원 확인** — 녹화 파트 시험은 별도 GPU 가 있는 PC 에서 하기로 결정(12-22). 내장 그래픽 PC 지원은 후속.
 - **다음 작업** — ODK2: GPU PC 에 FFmpeg·Windows용 파이썬 준비 후 잠정 1순위(ddagrab + 폴링 + Live Client 1초 기록) 시제품으로 R1(안티치트)부터 시험.
+- **추가 (같은 날)** — 6.1절 '배포 형태' 추가: 사용자는 앱 하나만 설치(FFmpeg·파이썬 포함), 개발 PC 준비물은 개발 전용, OBS 는 비교 기준선으로만, 배포 전 확인 항목(FFmpeg LGPL, FFmpeg 없는 WGC+Media Foundation 대안, 앱 크기, 백신 오탐).
 
 ### ODK2 · 설계서에 게임 중 영상 녹화 파트 반영
 
