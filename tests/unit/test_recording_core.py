@@ -1,0 +1,361 @@
+"""녹화 코어 테스트. Windows·FFmpeg·게임 없이 가짜 부품으로만 확인한다.
+
+가짜 플레이어 이름은 직접 지은 것(Tester#KR1 등)이고 실제 사용자 정보가 아니다.
+"""
+
+import importlib.util
+import json
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from chronos.paths import ROOT
+from chronos.recording.core import RecorderConfig, RecordingCore
+from chronos.recording.ffmpeg_capture import CaptureConfig, FfmpegCapture, build_command
+from chronos.recording.inputs import InputPoller, InputSnapshot, key_to_vk
+from chronos.recording.live_client import LiveClientPoller, sanitize_event
+from chronos.recording.session_format import FORBIDDEN_NAME_KEYS, check_session_dir
+
+FAKE_NAMES = ("Tester#KR1", "Other#KR2")
+
+
+class FakeClock:
+    def __init__(self):
+        self.t = 0
+
+    def __call__(self):
+        return self.t
+
+
+class ListSource:
+    """정해 둔 순서대로 입력 상태를 돌려주는 가짜 입력 부품."""
+
+    def __init__(self, snaps):
+        self.snaps = list(snaps)
+
+    def read(self):
+        return self.snaps.pop(0)
+
+
+class FakeCapture:
+    capture_method = "fake"
+
+    def __init__(self, out, log, clock):
+        self.out, self.clock = out, clock
+        self.started_t_ms = None
+        self.warnings = []
+
+    def start(self):
+        self.out.write_bytes(b"fake video")
+        self.started_t_ms = self.clock()
+
+    def stop(self, timeout_s=10.0):
+        return {"exit_code": 0, "killed": False}
+
+
+def game_data(game_time_s, events=()):
+    """Live Client allgamedata 를 흉내 낸 가짜 응답 (가짜 이름 사용)."""
+    return {
+        "activePlayer": {"riotId": FAKE_NAMES[0]},
+        "allPlayers": [
+            {
+                "riotId": FAKE_NAMES[0],
+                "summonerName": FAKE_NAMES[0],
+                "championName": "Alpha",
+                "team": "CHAOS",
+                "level": 3,
+                "isDead": False,
+                "respawnTimer": 0.0,
+                "items": [{"itemID": 1055}],
+                "scores": {"kills": 1, "deaths": 0, "assists": 0, "creepScore": 20},
+            },
+            {
+                "riotId": FAKE_NAMES[1],
+                "summonerName": FAKE_NAMES[1],
+                "championName": "Bravo",
+                "team": "ORDER",
+                "level": 2,
+                "items": [],
+                "scores": {},
+            },
+        ],
+        "events": {"Events": list(events)},
+        "gameData": {"gameTime": game_time_s},
+    }
+
+
+KILL = {
+    "EventID": 3,
+    "EventName": "ChampionKill",
+    "EventTime": 95.5,
+    "KillerName": FAKE_NAMES[0],
+    "VictimName": FAKE_NAMES[1],
+    "Assisters": [],
+}
+
+
+# ------------------------------------------------------------ 입력
+
+
+def _poller(snaps, rows, focus=None):
+    clock = FakeClock()
+    p = InputPoller(
+        source=ListSource(snaps),
+        clock_ms=clock,
+        emit=rows.append,
+        region=(100, 50, 1000, 500),
+        on_focus_change=focus,
+        keys_allowlist=frozenset({"Q", "W"}),
+    )
+    return p, clock
+
+
+def test_input_poller_records_changes_in_region_coordinates():
+    rows = []
+    p, clock = _poller(
+        [
+            InputSnapshot(True, 200, 100),
+            InputSnapshot(True, 200, 100, buttons=frozenset({"right"})),
+            InputSnapshot(True, 200, 100, keys=frozenset({"Q"})),
+        ],
+        rows,
+    )
+    for t in (10, 20, 30):
+        clock.t = t
+        p.poll_once()
+    assert rows == [
+        {"t_ms": 10, "type": "mouse_move", "x": 100, "y": 50},
+        {"t_ms": 20, "type": "mouse_down", "button": "right", "x": 100, "y": 50},
+        {"t_ms": 30, "type": "mouse_up", "button": "right", "x": 100, "y": 50},
+        {"t_ms": 30, "type": "key_down", "key": "Q"},
+    ]
+
+
+def test_input_poller_drops_keys_outside_allowlist_and_outside_region():
+    rows = []
+    p, _ = _poller(
+        [
+            InputSnapshot(
+                True, 5, 5, buttons=frozenset({"left"}), keys=frozenset({"H"})
+            ),
+        ],
+        rows,
+    )
+    p.poll_once()
+    assert rows == []  # 영역 밖 좌표, 허용 목록 밖 키 → 기록 없음
+
+
+def test_input_poller_records_nothing_while_game_not_in_front():
+    rows, focus = [], []
+    p, clock = _poller(
+        [
+            InputSnapshot(True, 200, 100),
+            InputSnapshot(False),
+            InputSnapshot(False),
+            InputSnapshot(True, 300, 100),
+        ],
+        rows,
+        focus=lambda t, fg: focus.append((t, fg)),
+    )
+    for t in (1, 2, 3, 4):
+        clock.t = t
+        p.poll_once()
+    assert [r["type"] for r in rows] == ["mouse_move", "focus", "focus", "mouse_move"]
+    assert focus == [(1, True), (2, False), (4, True)]
+
+
+def test_key_to_vk():
+    assert key_to_vk("Q") == ord("Q")
+    assert key_to_vk("1") == ord("1")
+    assert key_to_vk("TAB") == 0x09
+    with pytest.raises(ValueError):
+        key_to_vk("F13")
+
+
+# ------------------------------------------------------------ Live Client
+
+
+def test_sanitize_event_replaces_player_names():
+    from chronos.recording.live_client import _player_map
+
+    players = _player_map(game_data(100))
+    dragon = {"EventID": 4, "EventName": "DragonKill", "KillerName": FAKE_NAMES[0],
+              "Stolen": "False", "DragonType": "Fire", "Assisters": [FAKE_NAMES[1]]}  # fmt: skip
+    payload = sanitize_event(dragon, players)
+    assert payload == {
+        "killer": {"champion": "Alpha", "team": "red"},
+        "stolen": "False",
+        "dragonType": "Fire",
+        "assisters": [{"champion": "Bravo", "team": "blue"}],
+    }
+    turret = sanitize_event({"KillerName": "Minion_T100L0S0N0001"}, players)
+    assert turret == {"killer": {"unit": "Minion_T100L0S0N0001"}}
+
+
+def test_live_client_poller_dedups_events_and_writes_clock():
+    events, clock_rows, avail = [], [], []
+    responses = [
+        None,
+        game_data(90.0),
+        game_data(100.0, [KILL]),
+        game_data(101.0, [KILL]),
+    ]
+    clock = FakeClock()
+    p = LiveClientPoller(
+        fetch=lambda: responses.pop(0),
+        clock_ms=clock,
+        emit_event=events.append,
+        emit_clock=clock_rows.append,
+        video_start_t_ms=lambda: 500,
+        on_availability=lambda t, ok: avail.append((t, ok)),
+    )
+    for t in (1000, 2000, 3000, 4000):
+        clock.t = t
+        p.poll_once()
+    assert avail == [(1000, False), (2000, True)]
+    assert [e["event_id"] for e in events if e["kind"] == "event"] == [3]
+    assert p.player_team == "red" and p.player_champion == "Alpha"
+    assert clock_rows[0] == {
+        "t_ms": 2000, "video_time_ms": 1500, "game_time_ms": 90000, "source": "live_client"
+    }  # fmt: skip
+    assert len(clock_rows) == 2  # 90초, 100초 (10초 간격)
+
+
+# ------------------------------------------------------------ FFmpeg
+
+
+def test_build_command_nvenc_with_region(tmp_path):
+    cfg = CaptureConfig(region=(10, 20, 1280, 720))
+    cmd = build_command("ffmpeg", cfg, tmp_path / "v.mp4")
+    grab = cmd[cmd.index("-i") + 1]
+    assert grab.startswith("ddagrab=")
+    assert "offset_x=10" in grab and "video_size=1280x720" in grab
+    assert cmd[cmd.index("-c:v") + 1] == "h264_nvenc"
+    assert "-an" in cmd  # 소리는 녹음하지 않는다 (음성 채팅 포함 방지)
+
+
+def test_build_command_libx264_downloads_gpu_frames(tmp_path):
+    cmd = build_command("ffmpeg", CaptureConfig(encoder="libx264"), tmp_path / "v.mp4")
+    assert "hwdownload" in cmd[cmd.index("-vf") + 1]
+    with pytest.raises(ValueError):
+        build_command("ffmpeg", CaptureConfig(encoder="bad"), tmp_path / "v.mp4")
+
+
+class FakeProc:
+    def __init__(self, hang=False):
+        self.hang, self.killed, self.sent = hang, False, b""
+        self.stdin = self
+
+    def write(self, b):
+        self.sent += b
+
+    def flush(self):
+        pass
+
+    def poll(self):
+        return None
+
+    def wait(self, timeout=None):
+        if self.hang:
+            raise subprocess.TimeoutExpired("ffmpeg", timeout)
+        return 0
+
+    def kill(self):
+        self.killed = True
+
+
+@pytest.mark.parametrize("hang", [False, True])
+def test_ffmpeg_capture_stops_gracefully_or_kills(tmp_path, hang):
+    proc = FakeProc(hang)
+    cap = FfmpegCapture(
+        CaptureConfig(), tmp_path / "v.mp4", tmp_path / "f.log", FakeClock(),
+        ffmpeg="ffmpeg", popen=lambda cmd, log: proc,
+    )  # fmt: skip
+    cap.start()
+    info = cap.stop(timeout_s=0.1)
+    assert proc.sent == b"q"  # 정상 종료 요청
+    assert info["killed"] is hang
+    assert any("강제 종료" in w for w in cap.warnings) is hang
+
+
+# ------------------------------------------------------------ 코어 전체
+
+
+def test_core_session_passes_format_check_and_has_no_names(tmp_path):
+    clock = FakeClock()
+    responses = [None, game_data(0.5), game_data(10.5, [KILL]), game_data(20.5)]
+    core = RecordingCore(
+        artifact_root=tmp_path,
+        config=RecorderConfig(),
+        capture_factory=FakeCapture,
+        input_source=ListSource(
+            [
+                InputSnapshot(True, 500, 500),
+                InputSnapshot(False),
+                InputSnapshot(True, 600, 500, keys=frozenset({"Q", "H"})),
+            ]
+        ),
+        live_fetch=lambda: responses.pop(0),
+        clock=clock,
+        session_id="rec_test_core",
+        utc_now=lambda: "2000-01-01T00:00:00Z",
+    )
+    clock.t = 300
+    session_dir = core.start(threaded=False)
+    assert (
+        json.loads((session_dir / "session.json").read_text())["status"] == "recording"
+    )
+
+    for t in (1000, 2000, 3000):
+        clock.t = t
+        core.input_poller.poll_once()
+    for t in (4000, 5000, 15000, 25000):
+        clock.t = t
+        core.live_poller.poll_once()
+    clock.t = 30000
+    session = core.stop()
+
+    assert session.status.value == "completed"
+    assert session.game.player_team == "red"
+    assert session.video.video_start_t_ms == 300
+    assert session.video.duration_ms == 29700
+    kinds = {(g.kind, g.start_t_ms, g.end_t_ms) for g in session.gaps}
+    assert ("focus_lost", 2000, 3000) in kinds
+    assert ("live_client_unavailable", 4000, 5000) in kinds
+    assert check_session_dir(session_dir, tmp_path) == []
+
+    # 저장된 어떤 파일에도 가짜 플레이어 이름·이름 칸·허용 밖 키가 없어야 한다
+    for f in session_dir.iterdir():
+        text = f.read_text(encoding="utf-8", errors="ignore")
+        assert not any(n in text for n in FAKE_NAMES), f.name
+        # 이름 칸이 JSON 키로 쓰이면 안 된다 (session.json 의 dropped_fields 값은 괜찮음)
+        assert not any(f'"{k}":' in text for k in FORBIDDEN_NAME_KEYS), f.name
+    assert '"H"' not in (session_dir / "inputs.jsonl").read_text()
+
+
+def test_core_without_video_file_is_incomplete(tmp_path):
+    class NoVideo(FakeCapture):
+        def start(self):
+            self.started_t_ms = self.clock()
+
+    core = RecordingCore(
+        artifact_root=tmp_path,
+        config=RecorderConfig(inputs_enabled=False, game_events_enabled=False),
+        capture_factory=NoVideo,
+        clock=FakeClock(),
+        session_id="rec_test_novideo",
+        utc_now=lambda: "2000-01-01T00:00:00Z",
+    )
+    core.start(threaded=False)
+    assert core.stop().status.value == "incomplete"
+
+
+def test_record_script_refuses_on_non_windows(monkeypatch):
+    spec = importlib.util.spec_from_file_location(
+        "record_session", Path(ROOT) / "scripts" / "record_session.py"
+    )
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    monkeypatch.setattr(mod.sys, "platform", "linux")
+    assert mod.main([]) == 2

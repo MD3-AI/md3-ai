@@ -87,5 +87,8 @@
 
 - [ ] **GPU PC** 에 Windows 용 파이썬 환경과 FFmpeg 준비 (설치 위치는 개인 PC 설정, 저장소에 경로 고정 금지). 시험 PC 의 GPU·드라이버·Windows 버전을 결과와 함께 기록
 - [ ] R1~R6 시험, 결과를 이 문서에 기록하고 채택 결정
-- [ ] `RecordingSession` 저장 형식 초안 (영상·입력·이벤트·세션 파일 구조, `schemas/` 반영 전 B 확인)
+- [x] `RecordingSession` 저장 형식 초안 → [RECORDING_SESSION_FORMAT.md](RECORDING_SESSION_FORMAT.md) (`schemas/` 반영 전 B 확인)
+- [x] 1순위 조합 시제품 코드 (12-22, **실기 미시험**): `src/chronos/recording/` — `ffmpeg_capture.py`(ddagrab 명령 생성·시작·`q` 정상 종료), `inputs.py`(폴링, 허용 키만, 게임 창이 앞일 때만), `live_client.py`(1초 기록, 이름 → 챔피언·팀), `core.py`(묶어서 세션 저장). 실행: `python scripts/record_session.py --seconds 60` (Windows 전용). 가짜 부품 테스트만 통과한 상태
+- [ ] GPU PC 첫 실행 확인: FFmpeg `h264_nvenc` 가 ddagrab 프레임을 바로 받는지, 커서 좌표가 DPI 배율과 맞는지, 게임 창 제목 판별, Live Client 이벤트 칸 이름이 문서와 같은지
+- [ ] `video_start_t_ms` 를 FFmpeg 프로세스 시작 시각으로 잡은 오차 측정 (R3). 크면 첫 프레임 시각을 FFmpeg 출력에서 읽는 방식으로 바꿈
 - [ ] 채택 라이브러리·도구의 라이선스 원문 확인

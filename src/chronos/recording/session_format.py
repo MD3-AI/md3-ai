@@ -63,7 +63,7 @@ FORBIDDEN_NAME_KEYS = frozenset(
         "VictimName",
         "Assisters",
         "Recipient",
-        "Stolen",
+        "Acer",
     }
 )
 
