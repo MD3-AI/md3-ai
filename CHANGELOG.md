@@ -4,6 +4,14 @@
 
 ## 2026-12-22
 
+### ODK2 · 녹화 세션 형식 검사 코드와 합성 세션
+
+- **변경 내용** — `src/chronos/recording/` 패키지를 추가했다. `session_format.py`는 저장 형식 v0.1 모델(`RecordingSession`, `InputEvent`, `GameEventLine`, `ClockLine`), 세션 폴더 검사 `check_session_dir()`, 공통 계약 변환 `to_video_artifact()`·`to_sync_map()`을 담는다. `synthetic.py`는 가짜 챔피언 이름과 자리표시 영상으로 규칙을 지키는 합성 세션을 만든다. 형식 문서에 `video.sha256` 칸과 구현 위치를 적고, 설계서 4절 저장소 구조에 `recording/`을 추가했다.
+- **이유** — 녹화 코어를 만들기 전에 저장 결과가 규칙(허용 키만, 이름 칸 없음, 시각 순서, 경로, 해시)을 지키는지 자동으로 확인할 수단이 필요하다.
+- **검증** — `chronos312`에서 `python -m pytest tests -q` 통과(새 테스트 16개 포함, 전체 94개). 새 파일 `ruff check`·`ruff format` 통과. 실제 녹화·실제 게임 데이터 사용 안 함.
+- **팀원 확인** — `schemas/`는 바꾸지 않았다(가져다 쓰기만). `RecordingSession`의 공통 계약 반영 여부는 B 확인 필요(형식 문서 9절).
+- **다음 작업** — ODK2: GUI 와 분리된 녹화 코어 시제품(FFmpeg ddagrab + 입력 폴링 + Live Client 1초 기록)을 이 형식으로 저장하게 만들고 GPU PC 에서 R1부터 시험.
+
 ### ODK2 · 녹화 세션 저장 형식(`RecordingSession`) 초안
 
 - **변경 내용** — [녹화 세션 저장 형식 초안](docs/recording/RECORDING_SESSION_FORMAT.md)을 추가했다. 세션 폴더 구조(`session.json`, `video.mp4`, `inputs.jsonl`, `game_events.jsonl`, `clock.jsonl`), 하나의 녹화 시계(`t_ms`) 규칙, 입력 기록 형식(허용 키만, 게임 창이 앞일 때만, `screen_px`), Live Client 기록에서 이름 칸 제거, 공통 계약(`VideoArtifact`, `SyncAnchor`/`SyncMap`) 연결, 검사 규칙을 정했다. 설계서 3.2절에서 연결했다.

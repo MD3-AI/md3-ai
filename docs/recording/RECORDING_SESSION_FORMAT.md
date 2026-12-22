@@ -2,7 +2,7 @@
 
 - 상태: **초안 v0.1** · 작성: ODK2(A) · 2026-12-22
 - 범위: [설계서 3.2절](../CHRONOS_COACH_DESIGN.md#32-영상-녹화-파트-2026-12-22-추가) 녹화 파트가 남기는 파일의 구조
-- `schemas/` 반영 전 **B 확인 필요** (공통 계약). 이 문서가 확정되면 Pydantic 모델로 옮긴다. 지금은 코드 없음.
+- `schemas/` 반영 전 **B 확인 필요** (공통 계약). 지금은 녹화 파트 내부 모델로만 구현: `src/chronos/recording/session_format.py` (형식·검사·공통 계약 변환), `src/chronos/recording/synthetic.py` (합성 세션 생성). 실제 녹화 코드는 아직 없음.
 - 관련: [캡처 방식 비교](CAPTURE_OPTIONS.md), 공통 계약 `src/chronos/schemas/contracts.py`
 
 ## 1. 설계 원칙
@@ -55,6 +55,7 @@
 
   "video": {
     "relative_path": "recordings/rec_20261222T153012_7f3a/video.mp4",
+    "sha256": "sha256:…",
     "capture_method": "ffmpeg_ddagrab",
     "encoder": "h264_nvenc",
     "width": 1920, "height": 1080, "fps": 60.0,
@@ -118,6 +119,7 @@
 | `status` | `recording` → `completed` / `aborted`(사용자 중지) / `incomplete`(비정상 종료, 파일 일부만). `completed` 는 `ended_at_utc` 필수 |
 | `game.*` | 녹화 중에는 대부분 `null`. 종료 후 LCU 또는 Riot API 로 채우고 `resolved_by` 에 방법 기록. 못 찾으면 `null` 유지 + 경고 |
 | `game.player_participant_id` | 경기 내부 번호만 저장. Riot ID·PUUID 는 저장하지 않는다 |
+| `video.sha256` | 종료 후 계산. `completed` 면 필수 (`VideoArtifact` 필수 칸) |
 | `video.video_start_t_ms` | FFmpeg 가 첫 프레임을 쓴 시점의 `t_ms`. 정확도는 시험 R3 으로 확인 |
 | `inputs.keys_allowlist` | 이 목록 밖의 키는 **읽지도 않는다**. 채팅 글자가 남을 수 없게 하는 장치 |
 | `sync.status` | 공통 `SyncStatus` 값 (`aligned` / `warning` / `unaligned` / `unavailable`) |
@@ -176,7 +178,7 @@
 | `game_events.jsonl` 이벤트 | `EventRecord` (출처 표시) | Riot API 타임라인과 중복 시 API 우선. 녹화 쪽은 시각 맞추기에 우선 사용 |
 | `session.json` 전체 | 새 계약 `RecordingSession` | **제안:** `schemas/` 에 추가 |
 
-## 8. 검사 규칙 (구현 시 테스트로 만든다)
+## 8. 검사 규칙 (`check_session_dir()` 로 구현, `tests/unit/test_recording_session_format.py`)
 
 - 각 JSONL 의 `t_ms` 는 0 이상, 오름차순.
 - `inputs.jsonl` 의 `key` 는 `keys_allowlist` 안에만 있다. 좌표는 `capture_region` 안이다.
@@ -184,6 +186,8 @@
 - `status = completed` 면 `ended_at_utc`, `video.duration_ms` 가 있다.
 - 모든 `relative_path` 는 `artifact_root` 밖으로 나가지 않는다 (`..`, 절대 경로 금지).
 - `data_policy.training_allowed` 가 `true` 면 경고 (합의 전).
+- 영상 파일이 있고 `sha256` 이 일치한다. `clock.jsonl` 의 `video_time_ms = t_ms - video_start_t_ms`.
+- `inputs.foreground_only` 는 `true` 만 허용 (끌 수 없음).
 
 ## 9. B 확인 요청
 

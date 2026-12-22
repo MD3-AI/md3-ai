@@ -143,6 +143,7 @@ chronos-coach/
 │   ├── storage/                # SQLite repository, artifact store
 │   ├── preprocessing/          # normalize, sync, scene selection
 │   ├── vision/                 # detector, tracker, healthbar, OCR
+│   ├── recording/              # 게임 중 녹화 파트 (저장 형식·검사, 3.2절)
 │   ├── features/               # feature fusion, spatial, temporal
 │   ├── models/                 # baseline, predictors, training
 │   ├── analysis/               # 규칙 엔진, 대안 후보, 상황 판단
