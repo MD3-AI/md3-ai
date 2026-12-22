@@ -140,6 +140,7 @@ class LiveClientPoller:
     on_availability: Callable[[int, bool], None] | None = None
     player_team: str | None = None
     player_champion: str | None = None
+    last_game_time_ms: int | None = None  # 화면 표시용 (마지막으로 읽은 게임 시각)
     _last_event_id: int = -1
     _available: bool | None = None
     _next_state_ms: int = 0
@@ -161,6 +162,7 @@ class LiveClientPoller:
         self.stats["ok"] += 1
 
         game_ms = round(float(data["gameData"].get("gameTime", 0.0)) * 1000)
+        self.last_game_time_ms = game_ms
         self.emit_event({"t_ms": t, "kind": "game_time", "game_time_ms": game_ms})
 
         if self.player_team is None:

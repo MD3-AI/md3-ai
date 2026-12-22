@@ -1,0 +1,172 @@
+"""녹화 관제 웹 API 테스트. 데모 부품만 쓴다 (실제 게임·FFmpeg·Windows 없음)."""
+
+import importlib.util
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from chronos.paths import ROOT
+from chronos.recording.service import RecorderService
+from chronos.recording.synthetic import write_synthetic_session
+from chronos.recording.web.app import create_app
+
+TOKEN = "test-token"
+H = {"X-Chronos-Token": TOKEN}
+
+
+@pytest.fixture
+def svc(tmp_path):
+    s = RecorderService(tmp_path, demo=True)
+    yield s
+    s.shutdown()
+
+
+@pytest.fixture
+def client(svc):
+    return TestClient(create_app(svc, TOKEN))
+
+
+def test_page_and_api_require_token(client):
+    assert client.get("/").status_code == 403
+    assert client.get("/?t=wrong").status_code == 403
+    page = client.get(f"/?t={TOKEN}")
+    assert (
+        page.status_code == 200
+        and TOKEN in page.text
+        and "__CHRONOS_TOKEN__" not in page.text
+    )
+    assert client.get("/api/status").status_code == 403
+    assert (
+        client.post("/api/record/start", headers={"X-Chronos-Token": "x"}).status_code
+        == 403
+    )
+
+
+def test_manual_record_start_stop_and_live_feed(client, svc):
+    r = client.post("/api/record/start", headers=H)
+    assert r.status_code == 200
+    sid = r.json()["session_id"]
+    assert (
+        client.post("/api/record/start", headers=H).status_code == 409
+    )  # 이미 녹화 중
+
+    core = svc.rec.core
+    for _ in range(30):
+        core.input_poller.poll_once()
+    st = client.get("/api/status", headers=H).json()
+    assert st["recording"] and st["session_id"] == sid and st["live"]["inputs"] > 0
+    live = client.get("/api/live", headers=H).json()
+    assert live["recording"] and live["inputs"] and live["region"] == [0, 0, 1920, 1080]
+
+    # 녹화 중에는 설정 변경 불가 (자동 켜기·끄기만 허용)
+    assert client.put("/api/settings", headers=H, json={"fps": 30}).status_code == 409
+    assert (
+        client.put("/api/settings", headers=H, json={"auto": False}).status_code == 200
+    )
+
+    stop = client.post("/api/record/stop", headers=H).json()
+    assert stop == {"session_id": sid, "status": "completed"}
+    assert client.post("/api/record/stop", headers=H).status_code == 409
+
+
+def test_settings_validation(client):
+    assert (
+        client.put("/api/settings", headers=H, json={"encoder": "bad"}).status_code
+        == 400
+    )
+    assert client.put("/api/settings", headers=H, json={"nope": 1}).status_code == 400
+    ok = client.put(
+        "/api/settings", headers=H, json={"fps": 30, "width": 2560, "height": 1440}
+    )
+    assert ok.status_code == 200 and ok.json()["fps"] == 30
+
+
+def test_sessions_detail_insights_and_delete(client, svc, tmp_path):
+    sid = "rec_20000101T000000_test"
+    write_synthetic_session(tmp_path, sid)
+    rows = client.get("/api/sessions", headers=H).json()
+    assert [r["session_id"] for r in rows] == [sid] and rows[0]["problems"] == 0
+
+    d = client.get(f"/api/sessions/{sid}", headers=H).json()
+    assert (
+        d["counts"]["inputs"] > 0 and d["problems"] == [] and d["match_id"] == "SYNTH_1"
+    )
+    ins = client.get(f"/api/sessions/{sid}/insights", headers=H).json()
+    assert ins["activity"] and ins["events"][0]["name"] == "ChampionKill"
+    assert ins["game_start_t_ms"] == 5000  # 합성 세션: 게임 0초 = t_ms 5000
+
+    assert client.delete(f"/api/sessions/{sid}", headers=H).status_code == 200
+    assert not (tmp_path / "recordings" / sid).exists()
+    assert client.get(f"/api/sessions/{sid}", headers=H).status_code == 404
+
+
+@pytest.mark.parametrize("sid", ["..", "rec_..", "x", "rec_a%2F..%2F..", "rec_none"])
+def test_bad_session_ids_are_rejected(client, sid):
+    assert client.get(f"/api/sessions/{sid}", headers=H).status_code == 404
+    assert client.delete(f"/api/sessions/{sid}", headers=H).status_code in (404, 405)
+
+
+def test_cannot_delete_recording_session(client, svc):
+    sid = client.post("/api/record/start", headers=H).json()["session_id"]
+    assert client.delete(f"/api/sessions/{sid}", headers=H).status_code == 409
+
+
+def test_auto_recording_through_service_with_fake_game(tmp_path):
+    game = {"on": False}
+
+    def fetch():
+        if not game["on"]:
+            return None
+        return {
+            "activePlayer": {"riotId": "Tester#KR1"},
+            "allPlayers": [
+                {"riotId": "Tester#KR1", "championName": "Alpha", "team": "ORDER"}
+            ],
+            "gameData": {"gameTime": 5.0},
+        }
+
+    svc = RecorderService(tmp_path, demo=True, fetch=fetch)
+    svc.tick()
+    game["on"] = True
+    svc.tick()
+    svc.tick()
+    assert svc.status()["recording"]
+    game["on"] = False
+    for _ in range(5):
+        svc.tick()
+    assert not svc.status()["recording"]
+    assert svc.sessions()[0]["status"] == "completed"
+    assert any("녹화 시작 (자동)" in e["msg"] for e in svc.logs())
+
+
+def test_preflight_runs(svc):
+    svc.run_preflight(wait=True)
+    res = svc.preflight_result()
+    names = [c["name"] for c in res["checks"]]
+    assert "모드" in names and "FFmpeg" in names and "저장 공간" in names
+
+
+def test_web_script_refuses_real_mode_on_non_windows(monkeypatch):
+    spec = importlib.util.spec_from_file_location(
+        "record_web", Path(ROOT) / "scripts" / "record_web.py"
+    )
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    monkeypatch.setattr(mod.sys, "platform", "linux")
+    assert mod.main(["--no-browser"]) == 2
+
+
+def test_orphan_recording_sessions_are_marked_incomplete(tmp_path):
+    import json
+
+    sid = "rec_20000101T000000_orph"
+    d = write_synthetic_session(tmp_path, sid)
+    data = json.loads((d / "session.json").read_text(encoding="utf-8"))
+    data["status"] = "recording"  # 전원이 꺼져 마무리 못 한 상태
+    (d / "session.json").write_text(json.dumps(data), encoding="utf-8")
+
+    svc = RecorderService(tmp_path, demo=True)
+    row = svc.sessions()[0]
+    assert row["status"] == "incomplete"
+    assert any("비정상 종료" in w for w in svc.detail(sid)["warnings"])

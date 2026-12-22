@@ -19,6 +19,7 @@ import platform
 import secrets
 import threading
 import time
+from collections import deque
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
@@ -141,6 +142,25 @@ class RecordingCore:
         self.live_poller: LiveClientPoller | None = None
         self.started_at_utc = ""
         self._gap_lock = threading.Lock()
+        self._counters: dict[str, JsonlWriter] = {}
+        # 관제 화면용 최근 기록 (메모리만, 파일에 따로 쓰지 않음)
+        self.recent_inputs: deque[dict[str, Any]] = deque(maxlen=600)
+        self.recent_events: deque[dict[str, Any]] = deque(maxlen=50)
+
+    @staticmethod
+    def _tee(
+        writer: Callable[[dict[str, Any]], None],
+        buf: deque[dict[str, Any]],
+        keep: Callable[[dict[str, Any]], bool],
+    ) -> Callable[[dict[str, Any]], None]:
+        """파일에 쓰면서, 조건에 맞는 줄은 화면용 버퍼에도 넣는다."""
+
+        def emit(row: dict[str, Any]) -> None:
+            writer(row)
+            if keep(row):
+                buf.append(row)
+
+        return emit
 
     # ---- 빈 구간(gap) 기록
 
@@ -252,16 +272,18 @@ class RecordingCore:
 
         clock_writer = JsonlWriter(self.session_dir / CLOCK_FILE)
         self._writers.append(clock_writer)
+        self._counters["clock"] = clock_writer
 
         if c.inputs_enabled:
             if self.input_source is None:
                 raise ValueError("inputs enabled but no input_source")
             w = JsonlWriter(self.session_dir / INPUTS_FILE)
             self._writers.append(w)
+            self._counters["inputs"] = w
             self.input_poller = InputPoller(
                 source=self.input_source,
                 clock_ms=self.clock,
-                emit=w,
+                emit=self._tee(w, self.recent_inputs, lambda r: r["type"] != "focus"),
                 region=c.region,
                 keys_allowlist=frozenset(c.keys_allowlist),
                 on_focus_change=lambda t, fg: self._gap("focus_lost", t, opened=not fg),
@@ -271,10 +293,13 @@ class RecordingCore:
                 raise ValueError("game_events enabled but no live_fetch")
             w = JsonlWriter(self.session_dir / GAME_EVENTS_FILE)
             self._writers.append(w)
+            self._counters["game_events"] = w
             self.live_poller = LiveClientPoller(
                 fetch=self.live_fetch,
                 clock_ms=self.clock,
-                emit_event=w,
+                emit_event=self._tee(
+                    w, self.recent_events, lambda r: r["kind"] == "event"
+                ),
                 emit_clock=clock_writer,
                 video_start_t_ms=lambda: (
                     self.capture.started_t_ms if self.capture else None
@@ -304,6 +329,30 @@ class RecordingCore:
                     th.start()
                     self._threads.append(th)
         return self.session_dir
+
+    def live_stats(self) -> dict[str, Any]:
+        """녹화 중 화면에 보여줄 숫자 (GUI 용). 파일을 다시 읽지 않고 메모리 값만 쓴다."""
+        lp = self.live_poller
+        return {
+            "elapsed_ms": self.clock(),
+            "inputs": self._counters["inputs"].count
+            if "inputs" in self._counters
+            else None,
+            "game_events": self._counters["game_events"].count
+            if "game_events" in self._counters
+            else None,
+            "clock_anchors": self._counters["clock"].count
+            if "clock" in self._counters
+            else 0,
+            "game_time_ms": lp.last_game_time_ms if lp else None,
+            "player_team": lp.player_team if lp else None,
+            "player_champion": lp.player_champion if lp else None,
+            "foreground": self.input_poller._foreground if self.input_poller else None,
+            "gaps": len(self.gaps) + len(self._open_gaps),
+            "warnings": len(self.warnings)
+            + (len(self.capture.warnings) if self.capture else 0),
+            "capture_alive": getattr(self.capture, "alive", lambda: True)(),
+        }
 
     def stop(self, *, aborted: bool = False) -> RecordingSession:
         self._stop.set()

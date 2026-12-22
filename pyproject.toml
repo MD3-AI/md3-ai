@@ -31,6 +31,10 @@ dev = ["pytest>=8", "ruff>=0.10,<1"]
 [tool.setuptools.packages.find]
 where = ["src"]
 
+# 녹화 관제 웹 화면 파일(.html)도 패키지에 포함
+[tool.setuptools.package-data]
+"chronos.recording.web" = ["static/*.html"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src"]

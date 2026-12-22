@@ -1,0 +1,130 @@
+"""녹화 관제 웹 서버 (FastAPI). 개발 전용, 기본은 이 PC(127.0.0.1)에서만 열린다.
+
+보안:
+- 시작할 때 만든 무작위 토큰이 있어야 화면(`/?t=토큰`)과 API(`X-Chronos-Token` 머리글)를 쓸 수 있다.
+  → 다른 웹사이트가 몰래 녹화 시작·세션 삭제를 요청할 수 없다 (브라우저는 남의 사이트 요청에
+    이 머리글을 붙이지 못한다).
+- 세션 ID 는 `rec_...` 모양만 받는다 (폴더 밖 경로 차단).
+"""
+
+from __future__ import annotations
+
+import secrets
+from pathlib import Path
+from typing import Any
+
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
+from fastapi.responses import HTMLResponse, JSONResponse
+
+from chronos.recording.service import RecorderService, SessionNotFound
+
+STATIC = Path(__file__).parent / "static"
+
+
+def create_app(service: RecorderService, token: str | None = None) -> FastAPI:
+    token = token or secrets.token_urlsafe(18)
+    app = FastAPI(
+        title="Chronos 녹화 관제", docs_url=None, redoc_url=None, openapi_url=None
+    )
+    app.state.token = token
+    app.state.service = service
+
+    def need_token(x_chronos_token: str = Header(default="")) -> None:
+        if not secrets.compare_digest(x_chronos_token, token):
+            raise HTTPException(status_code=403, detail="invalid token")
+
+    @app.exception_handler(SessionNotFound)
+    async def _not_found(_: Request, e: SessionNotFound) -> JSONResponse:
+        return JSONResponse({"detail": f"session not found: {e}"}, status_code=404)
+
+    @app.exception_handler(RuntimeError)
+    async def _conflict(_: Request, e: RuntimeError) -> JSONResponse:
+        return JSONResponse({"detail": str(e)}, status_code=409)
+
+    @app.exception_handler(ValueError)
+    async def _bad(_: Request, e: ValueError) -> JSONResponse:
+        return JSONResponse({"detail": str(e)}, status_code=400)
+
+    @app.get("/", response_class=HTMLResponse)
+    def index(t: str = Query(default="")) -> HTMLResponse:
+        if not secrets.compare_digest(t, token):
+            return HTMLResponse(
+                "<h3>토큰이 필요합니다. 녹화 관제를 실행한 터미널에 나온 주소로 여세요.</h3>",
+                status_code=403,
+            )
+        html = (STATIC / "index.html").read_text(encoding="utf-8")
+        return HTMLResponse(
+            html.replace("__CHRONOS_TOKEN__", token),
+            headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"},
+        )
+
+    api = [Depends(need_token)]
+
+    @app.get("/api/status", dependencies=api)
+    def status() -> dict[str, Any]:
+        return service.status()
+
+    @app.get("/api/live", dependencies=api)
+    def live() -> dict[str, Any]:
+        return service.live_feed()
+
+    @app.post("/api/record/start", dependencies=api)
+    def start() -> dict[str, Any]:
+        return {"session_id": service.start_recording()}
+
+    @app.post("/api/record/stop", dependencies=api)
+    def stop() -> dict[str, Any]:
+        return service.stop_recording()
+
+    @app.post("/api/demo/restart", dependencies=api)
+    def demo_restart() -> dict[str, Any]:
+        service.restart_demo_game()
+        return {"ok": True}
+
+    @app.get("/api/settings", dependencies=api)
+    def get_settings() -> dict[str, Any]:
+        return service.get_settings()
+
+    @app.put("/api/settings", dependencies=api)
+    def put_settings(changes: dict[str, Any]) -> dict[str, Any]:
+        return service.update_settings(changes)
+
+    @app.get("/api/preflight", dependencies=api)
+    def get_preflight() -> dict[str, Any]:
+        return service.preflight_result()
+
+    @app.post("/api/preflight", dependencies=api)
+    def run_preflight() -> dict[str, Any]:
+        service.run_preflight()
+        return service.preflight_result()
+
+    @app.get("/api/logs", dependencies=api)
+    def logs(after: int = 0) -> list[dict[str, Any]]:
+        return service.logs(after)
+
+    @app.get("/api/sessions", dependencies=api)
+    def sessions() -> list[dict[str, Any]]:
+        return service.sessions()
+
+    @app.get("/api/sessions/{sid}", dependencies=api)
+    def detail(sid: str) -> dict[str, Any]:
+        return service.detail(sid)
+
+    @app.get("/api/sessions/{sid}/insights", dependencies=api)
+    def insights(sid: str) -> dict[str, Any]:
+        return service.insights(sid)
+
+    @app.post("/api/sessions/{sid}/open", dependencies=api)
+    def open_folder(sid: str) -> dict[str, Any]:
+        return {"result": service.open_folder(sid)}
+
+    @app.post("/api/folder/open", dependencies=api)
+    def open_root() -> dict[str, Any]:
+        return {"result": service.open_folder()}
+
+    @app.delete("/api/sessions/{sid}", dependencies=api)
+    def delete(sid: str) -> dict[str, Any]:
+        service.delete(sid)
+        return {"deleted": sid}
+
+    return app
