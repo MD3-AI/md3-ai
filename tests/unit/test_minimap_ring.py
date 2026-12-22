@@ -9,7 +9,12 @@ import pytest
 
 from chronos.vision.labels import BLUE_CHAMPION, RED_CHAMPION
 from chronos.vision.minimap_ring import RingDetectorParams, detect_champion_icons
-from chronos.vision.point_eval import LabeledPoint, evaluate_points, match_points
+from chronos.vision.point_eval import (
+    LabeledPoint,
+    count_comparison,
+    evaluate_points,
+    match_points,
+)
 
 RED_BGR = (40, 40, 230)
 BLUE_BGR = (230, 140, 40)  # HSV 색상 약 105
@@ -119,3 +124,25 @@ def test_evaluate_points_counts_and_groups():
     assert r.label_accuracy == pytest.approx(0.5)  # 혼자 있는 빨강을 파랑으로 잘못 봄
     assert r.group_recall("single") == 1.0
     assert r.group_recall("overlap") == pytest.approx(0.5)
+
+
+def test_count_comparison_separates_under_and_over_counts():
+    # 위치는 보지 않고 라벨 개수만 비교: 적게 센 것(놓침)과 많이 센 것(오탐)을 나눈다
+    b, r = BLUE_CHAMPION, RED_CHAMPION
+    gt = {
+        "a": [LabeledPoint(0, 0, b), LabeledPoint(5, 5, b)],
+        "b": [LabeledPoint(0, 0, b)],
+        "c": [LabeledPoint(0, 0, r)],
+    }
+    pred = {
+        "a": [LabeledPoint(99, 99, b), LabeledPoint(1, 1, b)],  # 위치 달라도 수는 같음
+        "b": [],
+        "c": [LabeledPoint(0, 0, b)],  # 파랑 0개인데 1개로 셈
+    }
+    out = count_comparison(gt, pred, label=b)
+    assert out == {"same": ["a"], "under": ["b"], "over": ["c"]}
+    assert count_comparison(gt, pred, label=b, images=["b"]) == {
+        "same": [],
+        "under": ["b"],
+        "over": [],
+    }

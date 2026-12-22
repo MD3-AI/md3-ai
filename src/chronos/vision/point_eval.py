@@ -78,6 +78,30 @@ def match_points(
     return matched
 
 
+def count_comparison(
+    gt_by_image: Mapping[str, list[LabeledPoint]],
+    pred_by_image: Mapping[str, list[LabeledPoint]],
+    *,
+    label: str,
+    images: Iterable[str] | None = None,
+) -> dict[str, list[str]]:
+    """그림별로 한 라벨의 '개수' 만 비교한다 (위치는 안 봄).
+
+    분석이 "보이는 적 수" 를 쓸 때 중요한 값이다.
+      - same:  정답과 같은 수
+      - under: 적게 셈 (놓침) → '최소 N명' 으로 쓰면 안전한 쪽
+      - over:  많이 셈 (오탐) → 없는 적을 세게 되므로 위험한 쪽
+    반환값: {"same": [그림 이름...], "under": [...], "over": [...]}
+    """
+    out: dict[str, list[str]] = {"same": [], "under": [], "over": []}
+    for name in images if images is not None else gt_by_image:
+        n_gt = sum(p.label == label for p in gt_by_image.get(name, []))
+        n_pred = sum(p.label == label for p in pred_by_image.get(name, []))
+        key = "same" if n_pred == n_gt else ("under" if n_pred < n_gt else "over")
+        out[key].append(name)
+    return out
+
+
 def evaluate_points(
     gt_by_image: Mapping[str, list[LabeledPoint]],
     pred_by_image: Mapping[str, list[LabeledPoint]],

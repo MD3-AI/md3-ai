@@ -2,6 +2,7 @@
 
 - 날짜: 2026-12-21 · 작성: ODK2(A)
 - 코드: `src/chronos/vision/minimap_ring.py` (탐지), `src/chronos/vision/point_eval.py` (평가)
+- 재현: `python scripts/eval_minimap_ring.py` (2026-12-22 추가. 정답·이미지가 있는 PC에서 아래 표의 숫자가 그대로 나온다)
 - 데이터: [이전 실험](2026-12-21_prelabel_hough_ring_v0.md)과 같은 40장·정답 점 275개 (KR-8501395265, 빨강 팀 시야, 1인 라벨).
 
 ## 방법
