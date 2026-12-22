@@ -1,0 +1,193 @@
+# 녹화 세션 저장 형식 (`RecordingSession`) 초안
+
+- 상태: **초안 v0.1** · 작성: ODK2(A) · 2026-12-22
+- 범위: [설계서 3.2절](../CHRONOS_COACH_DESIGN.md#32-영상-녹화-파트-2026-12-22-추가) 녹화 파트가 남기는 파일의 구조
+- `schemas/` 반영 전 **B 확인 필요** (공통 계약). 이 문서가 확정되면 Pydantic 모델로 옮긴다. 지금은 코드 없음.
+- 관련: [캡처 방식 비교](CAPTURE_OPTIONS.md), 공통 계약 `src/chronos/schemas/contracts.py`
+
+## 1. 설계 원칙
+
+1. **한 시계로 모두 기록한다.** 녹화 프로그램의 단조 증가 시계(세션 시작 = 0, 단위 ms)를 `t_ms` 로 모든 파일에 쓴다. 영상 시각·게임 시각은 이 시계와의 대응으로 나중에 계산한다.
+2. **원본은 그대로, 해석은 나중에.** 녹화 중에는 저장만 한다. 경기 ID 찾기, 시각 맞추기, 분석은 경기 종료 후 처리 단계에서 한다.
+3. **개인정보를 덜 남긴다.** 정해 둔 게임 키만, 게임 창이 앞에 있을 때만 기록한다. 공식 API 응답에서 Riot ID·소환사 이름 칸은 저장하지 않고 챔피언·팀으로 구분한다.
+4. **기존 공통 계약에 바로 연결된다.** 영상 → `VideoArtifact`(`capture_mode = pov_recording`), 시각 대응 → `SyncAnchor`/`SyncMap`.
+5. **줄 단위 기록(JSONL).** 녹화가 갑자기 끊겨도 앞부분은 읽을 수 있다.
+
+## 2. 폴더 구조
+
+```
+<artifact_root>/recordings/<session_id>/      ← 로컬 전용, 커밋·공유 금지
+  session.json         세션 정보 (RecordingSession) — 녹화 시작 시 만들고 종료 시 갱신
+  video.mp4            게임 화면 녹화
+  inputs.jsonl         마우스·게임 키 입력
+  game_events.jsonl    공식 Live Client 기록 (게임 시각, 이벤트, 상태)
+  clock.jsonl          시계 기준점 (t_ms ↔ 영상 시각 ↔ 게임 시각)
+```
+
+- `session_id` 예: `rec_20261222T153012_7f3a` (시작 시각 + 무작위 4자리). 경기 ID 는 종료 후에야 알 수 있으므로 폴더 이름에 넣지 않는다.
+- 모든 경로는 `artifact_root` 기준 상대 경로 (`VideoArtifact.relative_path` 규칙과 같음).
+
+## 3. `session.json` (RecordingSession)
+
+```json
+{
+  "schema_version": "rec-0.1",
+  "session_id": "rec_20261222T153012_7f3a",
+  "status": "completed",
+  "recorder_version": "0.1.0",
+  "config_hash": "sha256:…",
+  "started_at_utc": "2026-12-22T06:30:12.481Z",
+  "ended_at_utc": "2026-12-22T07:01:40.002Z",
+  "capture_mode": "pov_recording",
+
+  "game": {
+    "platform_id": "KR",
+    "game_id": 8513191177,
+    "match_id": "KR_8513191177",
+    "patch": "16.24.846.9498",
+    "queue_id": 420,
+    "map_id": 11,
+    "player_team": "red",
+    "player_participant_id": 7,
+    "resolved_by": "post_game_lcu",
+    "resolved_at_utc": "2026-12-22T07:02:05Z"
+  },
+
+  "video": {
+    "relative_path": "recordings/rec_20261222T153012_7f3a/video.mp4",
+    "capture_method": "ffmpeg_ddagrab",
+    "encoder": "h264_nvenc",
+    "width": 1920, "height": 1080, "fps": 60.0,
+    "capture_region_px": [0, 0, 1920, 1080],
+    "video_start_t_ms": 412,
+    "duration_ms": 1887210,
+    "dropped_frames": 3
+  },
+
+  "inputs": {
+    "enabled": true,
+    "relative_path": "recordings/rec_20261222T153012_7f3a/inputs.jsonl",
+    "method": "polling",
+    "poll_hz": 200,
+    "foreground_only": true,
+    "keys_allowlist": ["Q", "W", "E", "R", "D", "F", "1", "2", "3", "4", "5", "6", "7", "B", "TAB"],
+    "coordinate_space": "screen_px",
+    "coordinate_origin": "capture_region"
+  },
+
+  "game_events": {
+    "enabled": true,
+    "relative_path": "recordings/rec_20261222T153012_7f3a/game_events.jsonl",
+    "source": "live_client_data",
+    "poll_hz": 1.0,
+    "dropped_fields": ["riotId", "riotIdGameName", "riotIdTagLine", "summonerName"]
+  },
+
+  "sync": {
+    "relative_path": "recordings/rec_20261222T153012_7f3a/clock.jsonl",
+    "status": "aligned",
+    "game_time_offset_ms": 23810,
+    "fit_residual_ms_p95": 41.0
+  },
+
+  "environment": {
+    "os_build": "26300",
+    "gpu": "NVIDIA …",
+    "game_window_mode": "borderless"
+  },
+
+  "data_policy": {
+    "contains_third_party_info": true,
+    "training_allowed": false,
+    "share_allowed": false,
+    "note": "학습 허용(C6/C7) 합의 전"
+  },
+
+  "gaps": [
+    {"kind": "focus_lost", "start_t_ms": 801233, "end_t_ms": 815002},
+    {"kind": "live_client_unavailable", "start_t_ms": 0, "end_t_ms": 23100}
+  ],
+  "warnings": []
+}
+```
+
+### 필드 규칙
+
+| 필드 | 규칙 |
+|---|---|
+| `status` | `recording` → `completed` / `aborted`(사용자 중지) / `incomplete`(비정상 종료, 파일 일부만). `completed` 는 `ended_at_utc` 필수 |
+| `game.*` | 녹화 중에는 대부분 `null`. 종료 후 LCU 또는 Riot API 로 채우고 `resolved_by` 에 방법 기록. 못 찾으면 `null` 유지 + 경고 |
+| `game.player_participant_id` | 경기 내부 번호만 저장. Riot ID·PUUID 는 저장하지 않는다 |
+| `video.video_start_t_ms` | FFmpeg 가 첫 프레임을 쓴 시점의 `t_ms`. 정확도는 시험 R3 으로 확인 |
+| `inputs.keys_allowlist` | 이 목록 밖의 키는 **읽지도 않는다**. 채팅 글자가 남을 수 없게 하는 장치 |
+| `sync.status` | 공통 `SyncStatus` 값 (`aligned` / `warning` / `unaligned` / `unavailable`) |
+| `data_policy.training_allowed` | 기본 `false`. 합의 전 바꾸지 않는다 |
+| `gaps` | 기록이 빈 구간 (게임 창이 뒤로 감, API 응답 없음, 녹화 끊김) |
+
+## 4. `inputs.jsonl`
+
+한 줄에 한 사건. `t_ms` 는 오름차순.
+
+```json
+{"t_ms": 30512, "type": "mouse_move", "x": 1210, "y": 644}
+{"t_ms": 30530, "type": "mouse_down", "button": "right", "x": 1214, "y": 640}
+{"t_ms": 30602, "type": "mouse_up", "button": "right", "x": 1214, "y": 640}
+{"t_ms": 30744, "type": "key_down", "key": "Q"}
+{"t_ms": 30801, "type": "key_up", "key": "Q"}
+{"t_ms": 801233, "type": "focus", "foreground": false}
+```
+
+- `type`: `mouse_move` (위치가 바뀔 때만, 최대 `poll_hz`), `mouse_down` / `mouse_up` (`button`: `left` / `right` / `middle`), `key_down` / `key_up` (`key` 는 allowlist 안), `focus` (게임 창 앞/뒤 전환).
+- 좌표는 `capture_region` 기준 `screen_px` → 영상 픽셀과 같은 좌표.
+- 폴링 방식은 폴링 간격보다 짧은 눌림을 놓칠 수 있다 → 시험 R4 결과를 세션 `warnings` 에 적지 않고 캡처 방식 문서에 기록.
+
+## 5. `game_events.jsonl`
+
+공식 Live Client Data API 를 `poll_hz` 로 읽은 기록. **게임 중에는 저장만** 한다.
+
+```json
+{"t_ms": 24100, "kind": "game_time", "game_time_ms": 290}
+{"t_ms": 402150, "kind": "event", "event_id": 7, "event_name": "ChampionKill", "event_time_ms": 401870, "payload": {"killer": {"champion": "Jinx", "team": "red"}, "victim": {"champion": "Ahri", "team": "blue"}, "assisters": [{"champion": "Thresh", "team": "red"}]}}
+{"t_ms": 403100, "kind": "player_state", "players": [{"champion": "Jinx", "team": "red", "level": 9, "is_dead": false, "respawn_timer_s": 0.0, "item_ids": [3031, 3006], "kda": [4, 1, 3], "cs": 112}]}
+```
+
+- `game_time`: 매 폴링마다. `clock.jsonl` 기준점 계산에 쓴다.
+- `event`: API 의 `eventdata` 중 새로 나온 것만. API 가 이름으로 주는 칸(`KillerName` 등)은 **같은 응답의 플레이어 목록으로 챔피언·팀으로 바꿔 저장**하고 이름은 버린다.
+- `player_state`: 플레이어 목록 요약 (10초마다 등 간격은 설정). 게임 안 점수판(Tab)에서 보이는 정보 범위라 시야 등급은 `player_visible` 로 본다 (B 와 [API 필드 등급표](../policies/API_FIELD_VISIBILITY.md)에 맞춰 확인).
+
+## 6. `clock.jsonl`
+
+```json
+{"t_ms": 24100, "video_time_ms": 23688, "game_time_ms": 290, "source": "live_client"}
+{"t_ms": 84100, "video_time_ms": 83688, "game_time_ms": 60290, "source": "live_client"}
+```
+
+- `video_time_ms = t_ms - video.video_start_t_ms` (프레임 누락이 없다는 가정, R3 으로 확인).
+- 경기 종료 후 이 기준점들로 `game_time_ms ≈ video_time_ms + offset` 을 맞추고 잔차를 `sync.fit_residual_ms_p95` 에 기록한다.
+- 공통 계약 연결: 각 줄 → `SyncAnchor(game_time_ms, video_time_ms, source="live_client")`, 묶음 → `SyncMap`.
+
+## 7. 공통 계약과의 연결 (변경 제안 포함)
+
+| 녹화 형식 | 공통 계약 | 변경 필요 |
+|---|---|---|
+| `video` | `VideoArtifact` (`capture_mode=pov_recording`, `provenance={"session_id": …}`) | 없음 (`CaptureMode` 는 합의 필요 #2-1 항목) |
+| `clock.jsonl` | `SyncAnchor`, `SyncMap` | 없음. `source="live_client"` 값 사용 |
+| `inputs.jsonl` 사건 | `Evidence` | **제안:** `EvidenceType.INPUT_EVENT = "input_event"` 추가 |
+| `game_events.jsonl` 이벤트 | `EventRecord` (출처 표시) | Riot API 타임라인과 중복 시 API 우선. 녹화 쪽은 시각 맞추기에 우선 사용 |
+| `session.json` 전체 | 새 계약 `RecordingSession` | **제안:** `schemas/` 에 추가 |
+
+## 8. 검사 규칙 (구현 시 테스트로 만든다)
+
+- 각 JSONL 의 `t_ms` 는 0 이상, 오름차순.
+- `inputs.jsonl` 의 `key` 는 `keys_allowlist` 안에만 있다. 좌표는 `capture_region` 안이다.
+- `game_events.jsonl` 에 Riot ID·소환사 이름 칸이 없다.
+- `status = completed` 면 `ended_at_utc`, `video.duration_ms` 가 있다.
+- 모든 `relative_path` 는 `artifact_root` 밖으로 나가지 않는다 (`..`, 절대 경로 금지).
+- `data_policy.training_allowed` 가 `true` 면 경고 (합의 전).
+
+## 9. B 확인 요청
+
+- [ ] `RecordingSession` 을 `schemas/` 공통 계약으로 둘지, 녹화 파트 내부 형식으로 두고 `VideoArtifact`·`SyncMap` 으로만 내보낼지
+- [ ] `EvidenceType.INPUT_EVENT` 추가
+- [ ] `player_state` 의 시야 등급(`player_visible`)이 API 필드 등급표와 맞는지
+- [ ] 녹화 세션을 DB 에 어떻게 등록할지 (artifacts 테이블 연결)

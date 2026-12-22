@@ -115,7 +115,7 @@ flowchart TD
 
 - [x] 세부 담당: **A** (녹화 파트 구현과 저장 형식 계약 초안, 12-22 합의). `schemas/` 반영은 공통 계약이므로 B 확인 후
 - [ ] 화면 캡처·입력 기록 방식 후보 비교 (문제·대안·평가 기준 문서화, Vanguard 충돌 여부, 성능 영향) — 초안: [CAPTURE_OPTIONS.md](recording/CAPTURE_OPTIONS.md), 실측 전
-- [ ] 저장 형식 계약 (`RecordingSession`, 입력·이벤트 기록 스키마) — A 초안 작성, `schemas/` 반영 전 B 확인
+- [ ] 저장 형식 계약 (`RecordingSession`, 입력·이벤트 기록 스키마) — 초안 v0.1: [RECORDING_SESSION_FORMAT.md](recording/RECORDING_SESSION_FORMAT.md), `schemas/` 반영 전 B 확인
 - [ ] 본인 시점 녹화에서 체력바·미니맵 탐지 규칙 재확인 (지금 규칙은 리플레이 녹화 기준)
 
 ## 4. 목표 저장소 구조

@@ -4,6 +4,14 @@
 
 ## 2026-12-22
 
+### ODK2 · 녹화 세션 저장 형식(`RecordingSession`) 초안
+
+- **변경 내용** — [녹화 세션 저장 형식 초안](docs/recording/RECORDING_SESSION_FORMAT.md)을 추가했다. 세션 폴더 구조(`session.json`, `video.mp4`, `inputs.jsonl`, `game_events.jsonl`, `clock.jsonl`), 하나의 녹화 시계(`t_ms`) 규칙, 입력 기록 형식(허용 키만, 게임 창이 앞일 때만, `screen_px`), Live Client 기록에서 이름 칸 제거, 공통 계약(`VideoArtifact`, `SyncAnchor`/`SyncMap`) 연결, 검사 규칙을 정했다. 설계서 3.2절에서 연결했다.
+- **이유** — 녹화 코어·개발용 GUI 를 만들기 전에 무엇을 어떤 형식으로 남길지 먼저 정해야 처리 단계(B)와 맞출 수 있다.
+- **검증** — 문서만 변경, `git diff --check` 통과. 참조한 공통 계약 값(`SyncStatus`, `Visibility`, `CaptureMode.pov_recording`)과 링크 대상 파일 존재 확인. 코드·`schemas/` 변경 없음.
+- **팀원 확인** — 초안. `RecordingSession` 의 `schemas/` 반영 여부, `EvidenceType.INPUT_EVENT` 추가, `player_state` 시야 등급, DB 등록 방식은 B 확인 필요.
+- **다음 작업** — ODK2: 형식 검사 코드와 합성 세션 fixture, 녹화 코어 시제품(GUI 와 분리). B: 9절 확인 항목 검토.
+
 ### ODK2 · 녹화 파트 캡처·입력 기록 방식 후보 비교
 
 - **변경 내용** — [녹화 방식 후보 비교](docs/recording/CAPTURE_OPTIONS.md)를 추가했다. 화면 캡처 4안(FFmpeg `ddagrab`, Windows Graphics Capture, OBS 창 캡처, `dxcam`)과 입력 기록 3안(폴링, 저수준 훅, Raw Input)을 평가 기준(안티치트 안전, 게임 성능, 시각 정확도, 개인정보, 설치, 라이선스)으로 비교하고 시험 R1~R6을 정했다. 설계서 3.2절에서 연결했다.
