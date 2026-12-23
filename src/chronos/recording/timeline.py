@@ -55,7 +55,7 @@ class Segment:
 class SessionTimeline:
     """세션 하나의 시간 변환기. load() 로 만든다."""
 
-    video_start_t_ms: int
+    video_start_t_ms: int  # 영상 0초의 녹화기 시각 (시작 지연을 더한 값)
     segments: list[Segment] = field(default_factory=list)
     source: str = "none"  # game_events / clock / none
     points: int = 0
@@ -67,10 +67,22 @@ class SessionTimeline:
         session = RecordingSession.from_dict(
             json.loads((session_dir / SESSION_FILE).read_text(encoding="utf-8"))
         )
-        return cls.from_files(session_dir, session.video.video_start_t_ms)
+        return cls.from_files(
+            session_dir,
+            session.video.video_start_t_ms,
+            video_delay_ms=session.sync.video_delay_ms or 0.0,
+        )
 
     @classmethod
-    def from_files(cls, session_dir: Path, video_start_t_ms: int) -> SessionTimeline:
+    def from_files(
+        cls, session_dir: Path, video_start_t_ms: int, *, video_delay_ms: float = 0.0
+    ) -> SessionTimeline:
+        """video_delay_ms: 영상 0초가 video_start_t_ms 보다 늦게 시작한 정도 (hud_clock 으로 잼).
+
+        영상 시각 = t_ms - (video_start_t_ms + video_delay_ms).
+        """
+        origin = video_start_t_ms + round(video_delay_ms)
+        delay = origin - video_start_t_ms
         # 1초 간격 game_time 줄이 있으면 그걸 쓰고, 없으면 10초 간격 clock 기준점
         pairs: list[tuple[int, int]] = []  # (video_ms, game_ms)
         source = "none"
@@ -81,7 +93,7 @@ class SessionTimeline:
                     raw.get("kind") == "game_time"
                     and raw.get("game_time_ms") is not None
                 ):
-                    v = int(raw["t_ms"]) - video_start_t_ms
+                    v = int(raw["t_ms"]) - origin
                     if v >= 0:
                         pairs.append((v, int(raw["game_time_ms"])))
             source = "game_events" if pairs else source
@@ -89,11 +101,11 @@ class SessionTimeline:
             ck = session_dir / CLOCK_FILE
             if ck.is_file():
                 pairs = [
-                    (int(r["video_time_ms"]), int(r["game_time_ms"]))
+                    (int(r["video_time_ms"]) - delay, int(r["game_time_ms"]))
                     for _, r in iter_jsonl(ck)
                 ]
                 source = "clock" if pairs else source
-        return cls.from_pairs(pairs, video_start_t_ms, source=source)
+        return cls.from_pairs(pairs, origin, source=source)
 
     @classmethod
     def from_pairs(
@@ -244,19 +256,42 @@ def _fit(seg: list[tuple[int, int]]) -> Segment:
 # ---------------------------------------------------------------- 지난 세션 채우기
 
 
-def apply_to_session(session_dir: Path, *, write: bool) -> dict[str, Any]:
-    """session.json 의 sync 칸을 계산해 채운다. write=False 면 결과만 돌려준다."""
+def apply_to_session(
+    session_dir: Path,
+    *,
+    write: bool,
+    hud_clock: bool = False,
+    video_delay_ms: float | None = None,
+) -> dict[str, Any]:
+    """session.json 의 sync 칸을 계산해 채운다. write=False 면 결과만 돌려준다.
+
+    hud_clock=True 면 화면 게임 시계로 영상 시작 지연을 잰다 (OpenCV 필요).
+    video_delay_ms 를 주면 그 값을 손으로 정한 지연으로 쓴다.
+    """
     path = session_dir / SESSION_FILE
     data = json.loads(path.read_text(encoding="utf-8"))
     session = RecordingSession.from_dict(data)
-    tl = SessionTimeline.from_files(session_dir, session.video.video_start_t_ms)
-    fields = tl.sync_fields()
+    start = session.video.video_start_t_ms
+    delay = session.sync.video_delay_ms
+    delay_source = session.sync.video_delay_source
+    hud: dict[str, Any] | None = None
+    if video_delay_ms is not None:
+        delay, delay_source = float(video_delay_ms), "manual"
+    elif hud_clock:
+        video = session_dir / Path(session.video.relative_path).name
+        delay, delay_source, hud = measure_delay(session_dir, video, start)
+    tl = SessionTimeline.from_files(session_dir, start, video_delay_ms=delay or 0.0)
+    fields = {
+        **tl.sync_fields(),
+        "video_delay_ms": delay,
+        "video_delay_source": delay_source,
+    }
     if write:
         data["sync"] = {**data["sync"], **fields}
         warns = [
             w for w in data.get("warnings", []) if not w.startswith("시간 맞추기:")
         ]
-        data["warnings"] = warns + tl.warnings()
+        data["warnings"] = warns + tl.warnings() + delay_warnings(delay, hud)
         checked = RecordingSession.from_dict(data)  # 형식 검사 후 저장
         tmp = session_dir / (SESSION_FILE + ".tmp")
         tmp.write_text(
@@ -270,16 +305,53 @@ def apply_to_session(session_dir: Path, *, write: bool) -> dict[str, Any]:
         "points": tl.points,
         "segments": len(tl.segments),
         **fields,
+        **({"hud_clock": hud} if hud is not None else {}),
     }
+
+
+def measure_delay(
+    session_dir: Path, video: Path, start: int
+) -> tuple[float | None, str | None, dict[str, Any]]:
+    """화면 게임 시계로 영상 시작 지연 재기. 실패하면 (None, None, 이유)."""
+    from chronos.recording.hud_clock import measure_video_delay  # OpenCV 는 필요할 때만
+
+    if not video.is_file():
+        return None, None, {"note": "영상 없음", "checks": []}
+    tl0 = SessionTimeline.from_files(session_dir, start)  # 지연 0 으로 예측
+    r = measure_video_delay(video, tl0)
+    info = {"note": r.note, "checks": r.checks}
+    if r.delay_ms is None:
+        return None, None, info
+    return r.delay_ms, "hud_clock", info
+
+
+def delay_warnings(delay: float | None, hud: dict[str, Any] | None) -> list[str]:
+    if hud is not None and delay is None:
+        return [
+            f"시간 맞추기: 화면 시계로 영상 시작 지연을 못 잼 ({hud['note']}), 0 으로 둠"
+        ]
+    return []
 
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="녹화 세션 시간 맞추기 (sync 칸 채우기)")
     ap.add_argument("sessions", nargs="+", type=Path, help="세션 폴더 (rec_...)")
     ap.add_argument("--write", action="store_true", help="session.json 에 저장")
+    ap.add_argument(
+        "--hud-clock", action="store_true", help="화면 게임 시계로 영상 시작 지연 재기"
+    )
+    ap.add_argument(
+        "--video-delay-ms", type=float, default=None, help="영상 시작 지연을 직접 지정"
+    )
     args = ap.parse_args(argv)
     for d in args.sessions:
-        print(json.dumps(apply_to_session(d, write=args.write), ensure_ascii=False))
+        r = apply_to_session(
+            d,
+            write=args.write,
+            hud_clock=args.hud_clock,
+            video_delay_ms=args.video_delay_ms,
+        )
+        print(json.dumps(r, ensure_ascii=False))
     return 0
 
 

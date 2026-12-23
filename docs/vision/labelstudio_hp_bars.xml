@@ -1,0 +1,23 @@
+<!--
+  Label Studio 라벨 설정: 화면 챔피언 체력바 · 박스 방식 (기준: docs/vision/HP_BAR_LABELING_GUIDE.md)
+  단축키 1 나 / 2 아군 / 3 적 / 4 모름 을 누르고 체력바 틀 전체(레벨 상자 포함)를 박스로 감싼다.
+  본인 시점 녹화(POV) 프레임만 쓴다. 관전자 영상 금지. 닉네임은 라벨하지 않는다.
+-->
+<View>
+  <Header value="1 나 · 2 아군 · 3 적 · 4 모름 → 체력바 틀 전체(레벨 상자 포함)를 박스로" size="5"/>
+  <Image name="image" value="$image" zoom="true" zoomControl="true" brightnessControl="true" contrastControl="true"/>
+  <RectangleLabels name="label" toName="image" strokeWidth="2" opacity="0.9">
+    <Label value="self_hp_bar" background="#76ff03" hotkey="1"/>
+    <Label value="ally_hp_bar" background="#00e5ff" hotkey="2"/>
+    <Label value="enemy_hp_bar" background="#ff1744" hotkey="3"/>
+    <Label value="unknown_hp_bar" background="#ffffff" hotkey="4"/>
+  </RectangleLabels>
+  <Header value="그림 메모" size="6"/>
+  <Choices name="image_flags" toName="image" choice="multiple" showInline="true">
+    <Choice value="overlap" alias="체력바 겹침"/>
+    <Choice value="effects" alias="스킬 이펙트로 가려짐"/>
+    <Choice value="not_in_game" alias="게임 화면 아님 (상점·로딩·창 전환)"/>
+    <Choice value="hard_case" alias="애매함 (검수 때 논의)"/>
+  </Choices>
+  <TextArea name="note" toName="image" placeholder="메모 (선택)" maxSubmissions="1" rows="1"/>
+</View>

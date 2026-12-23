@@ -105,8 +105,16 @@ def test_backfill_old_session_uses_game_time_lines(tmp_path, capsys):
     assert sync == {
         "relative_path": "rec_old/clock.jsonl", "status": "aligned",
         "game_time_offset_ms": -1000.0, "fit_residual_ms_p95": 0.0,
+        "video_delay_ms": None, "video_delay_source": None,
     }  # fmt: skip
     assert "aligned" in capsys.readouterr().out
+
+    # 시작 지연을 손으로 정하면 offset 이 그만큼 바뀌고 다시 읽을 때도 반영된다
+    assert main([str(d), "--write", "--video-delay-ms", "700"]) == 0
+    sync = json.loads((d / "session.json").read_text(encoding="utf-8"))["sync"]
+    assert sync["video_delay_ms"] == 700.0 and sync["video_delay_source"] == "manual"
+    assert sync["game_time_offset_ms"] == -300.0
+    assert SessionTimeline.load(d).video_ms(5000) == 5300
 
 
 def test_falls_back_to_clock_lines(tmp_path):

@@ -39,7 +39,7 @@ from chronos.recording.session_format import (
     RecordingSession,
     sha256_file,
 )
-from chronos.recording.timeline import SessionTimeline
+from chronos.recording.timeline import SessionTimeline, delay_warnings, measure_delay
 
 RECORDER_VERSION = "0.1.0-prototype"
 
@@ -97,6 +97,7 @@ class RecorderConfig:
     game_events_enabled: bool = True
     live_poll_hz: float = 1.0
     keys_allowlist: tuple[str, ...] = DEFAULT_KEYS_ALLOWLIST
+    hud_clock_sync: bool = True  # 종료 때 화면 게임 시계로 영상 시작 지연 재기
 
     @property
     def region(self) -> tuple[int, int, int, int]:
@@ -401,9 +402,22 @@ class RecordingCore:
                 )
             status = "incomplete"
         # 시간 맞추기: 게임 시각 ↔ 영상 시각 차이를 계산해 sync 칸에 넣는다
-        tl = SessionTimeline.from_files(self.session_dir, start)
-        self._sync_fields = tl.sync_fields()
-        self.warnings.extend(tl.warnings())
+        delay, delay_source, hud = None, None, None
+        if status != "incomplete" and self.config.hud_clock_sync:
+            # 영상 0초가 FFmpeg 시작보다 늦은 정도를 화면 게임 시계로 잰다 (수 초 걸림)
+            try:
+                delay, delay_source, hud = measure_delay(self.session_dir, video, start)
+            except Exception as e:  # noqa: BLE001 - 재기 실패해도 녹화 저장은 해야 함
+                hud = {"note": f"오류 {type(e).__name__}", "checks": []}
+        tl = SessionTimeline.from_files(
+            self.session_dir, start, video_delay_ms=delay or 0.0
+        )
+        self._sync_fields = {
+            **tl.sync_fields(),
+            "video_delay_ms": delay,
+            "video_delay_source": delay_source,
+        }
+        self.warnings.extend(tl.warnings() + delay_warnings(delay, hud))
         session = self._write_session(self._session_dict(status, **extra))
         # 끝난 뒤 관제 화면에 남겨 둘 마지막 숫자 (새로 기록하지 않고 녹화 중 값을 멈춰 둔다)
         self.final_stats = {

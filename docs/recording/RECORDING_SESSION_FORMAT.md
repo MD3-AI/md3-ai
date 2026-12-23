@@ -179,6 +179,12 @@
   - `aligned`: 구간 1개, 점 3개 이상, 잔차 p95 ≤ 250ms. 그 밖은 `warning`, 점이 없으면 `unavailable`. `game_time_offset_ms` 는 점이 가장 많은 구간 값.
   - 지난 세션 채우기: `python -m chronos.recording.timeline <세션 폴더> [--write]`.
   - 실측 (이 PC, 2026-12-23 세션 5개): 잔차 p95 8.5~16ms, 모두 `aligned`. Live Client 응답 시간만큼(수십 ms) 밀릴 수 있다.
+- **영상 시작 지연 (`sync.video_delay_ms`, 0.2):** FFmpeg 를 켠 순간(`video_start_t_ms`)과 영상 0초 사이의 실제 차이. 2026-12-23 실측 0.45~7.4초 (19분 게임에서 7.4초, 로딩 화면 중 시작). 그래서 `video_time_ms = t_ms - video_start_t_ms` 가정은 그대로 쓰면 틀린다.
+  - 재는 법 (`src/chronos/recording/hud_clock.py`): 화면 오른쪽 위 게임 시계가 X:59 → (X+1):00 으로 넘어가는 프레임(분·초 숫자가 한꺼번에 바뀜)을 찾고, Live Client 로 예측한 시각과의 차이를 지연으로 본다. 초 숫자 바뀜과도 맞는지 확인하고, 분 경계 2곳 이상이 150ms 안에서 맞아야 쓴다. 글자는 읽지 않는다.
+  - 녹화 종료 때 자동으로 잰다 (`RecorderConfig.hud_clock_sync`). 못 재면 `null` + 경고, 지연 0 으로 계산.
+  - 지난 세션: `python -m chronos.recording.timeline <세션 폴더> --hud-clock --write`. 손으로 정하려면 `--video-delay-ms`.
+  - 확인: 보정 후 예측 게임 10:00·15:00 프레임의 화면 시계가 10:00·15:00 (보정 전 10:07·15:07).
+  - `clock.jsonl` 의 `video_time_ms` 는 그대로 'FFmpeg 시작 기준' 값이다. 공통 계약으로 낼 때(`read_anchors`)와 `SessionTimeline` 이 지연을 뺀다.
 - 읽는 쪽: `SessionTimeline.load(세션 폴더)` → `video_ms(게임 ms)`, `game_ms(영상 ms)`, `t_ms_from_game()`, `game_ms_from_t()`.
 - 공통 계약 연결: 각 줄 → `SyncAnchor(game_time_ms, video_time_ms, source="live_client")`, 묶음 → `SyncMap`.
 

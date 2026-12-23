@@ -173,6 +173,9 @@ class SyncInfo(Contract):
     status: SyncStatus = SyncStatus.UNAVAILABLE
     game_time_offset_ms: StrictFloat | None = None
     fit_residual_ms_p95: StrictFloat | None = Field(default=None, ge=0)
+    # 영상 0초가 video_start_t_ms 보다 늦게 시작한 정도 (rec-0.2). 없으면 0 으로 본다.
+    video_delay_ms: StrictFloat | None = None
+    video_delay_source: Literal["hud_clock", "manual"] | None = None
 
     @model_validator(mode="after")
     def check_path(self) -> Self:
@@ -421,11 +424,13 @@ def check_session_dir(session_dir: Path, artifact_root: Path) -> list[str]:
 
 
 def read_anchors(session: RecordingSession, artifact_root: Path) -> list[SyncAnchor]:
+    """clock.jsonl 의 video_time_ms 는 'FFmpeg 시작 기준' 이라 잰 시작 지연만큼 뺀다."""
     path = artifact_root / session.sync.relative_path
+    delay = round(session.sync.video_delay_ms or 0.0)
     return [
         SyncAnchor(
             game_time_ms=c.game_time_ms,
-            video_time_ms=c.video_time_ms,
+            video_time_ms=max(0, c.video_time_ms - delay),
             source=c.source,
         )
         for c in (ClockLine.from_dict(raw) for _, raw in iter_jsonl(path))
