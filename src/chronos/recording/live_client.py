@@ -116,6 +116,30 @@ def player_states(data: dict[str, Any]) -> list[dict[str, Any]]:
     return out
 
 
+def self_state(data: dict[str, Any]) -> dict[str, Any] | None:
+    """녹화하는 사람 본인 챔피언의 체력·자원·사거리. 본인 화면에 보이는 값만.
+
+    적 쿨타임·적 체력 같은 남의 정보는 넣지 않는다 (Riot 정책).
+    """
+    cs = data.get("activePlayer", {}).get("championStats")
+    if not isinstance(cs, dict):
+        return None
+    keys = {
+        "currentHealth": "current_health",
+        "maxHealth": "max_health",
+        "resourceType": "resource_type",
+        "resourceValue": "resource_value",
+        "resourceMax": "resource_max",
+        "attackRange": "attack_range",
+        "moveSpeed": "move_speed",
+    }
+    out = {new: cs.get(old) for old, new in keys.items() if old in cs}
+    level = data.get("activePlayer", {}).get("level")
+    if level is not None:
+        out["level"] = level
+    return out or None
+
+
 def active_player_side(data: dict[str, Any]) -> tuple[str | None, str | None]:
     """녹화하는 사람의 (팀, 챔피언). 이름은 비교에만 쓰고 저장하지 않는다."""
     me = data.get("activePlayer", {})
@@ -184,6 +208,17 @@ class LiveClientPoller:
                         0, round(float(ev.get("EventTime", 0)) * 1000)
                     ),
                     "payload": sanitize_event(ev, players),
+                }
+            )
+
+        me = self_state(data)
+        if me is not None:
+            self.emit_event(
+                {
+                    "t_ms": t,
+                    "kind": "self_state",
+                    "game_time_ms": game_ms,
+                    "payload": me,
                 }
             )
 

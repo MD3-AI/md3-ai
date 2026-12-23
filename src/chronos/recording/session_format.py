@@ -31,7 +31,7 @@ from chronos.schemas.contracts import (
     VideoArtifact,
 )
 
-FORMAT_VERSION = "rec-0.1"
+FORMAT_VERSION = "rec-0.2"  # 0.2: self_state 줄, A·S 키 추가 (0.1 도 그대로 읽힘)
 
 # 경기 내부 참가자 번호(1~10), 세션 ID 모양(rec_시작시각_무작위)
 ParticipantId = Annotated[int, Field(strict=True, ge=1, le=10)]
@@ -47,6 +47,7 @@ CLOCK_FILE = "clock.jsonl"
 # 기본 허용 키. 이 밖의 키는 녹화 프로그램이 읽지도 않는다 (채팅 글자 차단).
 DEFAULT_KEYS_ALLOWLIST = (
     "Q", "W", "E", "R", "D", "F",
+    "A", "S",  # A: 공격 이동, S: 정지 (rec-0.2)
     "1", "2", "3", "4", "5", "6", "7",
     "B", "TAB",
 )  # fmt: skip
@@ -201,7 +202,7 @@ class Gap(Contract):
 
 
 class RecordingSession(Contract):
-    schema_version: Literal["rec-0.1"] = FORMAT_VERSION
+    schema_version: Literal["rec-0.1", "rec-0.2"] = FORMAT_VERSION
     session_id: SessionId
     status: RecordingStatus
     recorder_version: NonBlank
@@ -259,7 +260,7 @@ class GameEventLine(Contract):
     """game_events.jsonl 한 줄. payload 안은 Live Client 형식을 줄인 것."""
 
     t_ms: NonNegative
-    kind: Literal["game_time", "event", "player_state"]
+    kind: Literal["game_time", "event", "player_state", "self_state"]
     game_time_ms: NonNegative | None = None
     event_id: NonNegative | None = None
     event_name: StrictStr | None = None

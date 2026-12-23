@@ -71,7 +71,19 @@ class DemoGame:
             for n, (c, team) in zip(names, _CHAMPS, strict=True)
         ]  # fmt: skip
         return {
-            "activePlayer": {"riotId": "Tester#DEMO"},
+            "activePlayer": {
+                "riotId": "Tester#DEMO",
+                "level": 1 + int(t // 90) % 18,
+                "championStats": {
+                    "currentHealth": 400.0 + 300.0 * abs(((t / 20.0) % 2) - 1),
+                    "maxHealth": 700.0,
+                    "resourceType": "MANA",
+                    "resourceValue": 250.0,
+                    "resourceMax": 400.0,
+                    "attackRange": 525.0,
+                    "moveSpeed": 330.0,
+                },
+            },
             "allPlayers": players,
             "events": {"Events": events},
             "gameData": {"gameTime": t},

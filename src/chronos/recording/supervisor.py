@@ -197,6 +197,9 @@ class SessionDetail:
     frames: int | None = None
     duplicated_frames: int | None = None
     dropped_frames: int | None = None
+    # 시간 맞추기 결과 (session.json sync 칸)
+    sync_status: str | None = None
+    sync_residual_ms: float | None = None
 
 
 def _count_lines(path: Path) -> int:
@@ -233,6 +236,8 @@ def session_detail(session_dir: Path, artifact_root: Path) -> SessionDetail:
         frames=video.get("frames"),
         duplicated_frames=video.get("duplicated_frames"),
         dropped_frames=video.get("dropped_frames"),
+        sync_status=(data.get("sync") or {}).get("status"),
+        sync_residual_ms=(data.get("sync") or {}).get("fit_residual_ms_p95"),
     )
 
 

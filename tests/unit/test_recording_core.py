@@ -222,6 +222,43 @@ def test_live_client_poller_dedups_events_and_writes_clock():
     assert len(clock_rows) == 2  # 90초, 100초 (10초 간격)
 
 
+def test_live_client_poller_records_only_own_champion_stats():
+    events = []
+    data = game_data(60.0)
+    data["activePlayer"]["level"] = 4
+    data["activePlayer"]["championStats"] = {
+        "currentHealth": 321.5, "maxHealth": 800.0, "resourceType": "MANA",
+        "resourceValue": 120.0, "resourceMax": 400.0, "attackRange": 550.0,
+        "moveSpeed": 335.0, "armor": 40.0,
+    }  # fmt: skip
+    p = LiveClientPoller(
+        fetch=lambda: data,
+        clock_ms=lambda: 1000,
+        emit_event=events.append,
+        emit_clock=lambda row: None,
+        video_start_t_ms=lambda: 0,
+    )
+    p.poll_once()
+    me = [e for e in events if e["kind"] == "self_state"]
+    assert me == [
+        {
+            "t_ms": 1000,
+            "kind": "self_state",
+            "game_time_ms": 60000,
+            "payload": {
+                "current_health": 321.5, "max_health": 800.0, "resource_type": "MANA",
+                "resource_value": 120.0, "resource_max": 400.0, "attack_range": 550.0,
+                "move_speed": 335.0, "level": 4,
+            },
+        }
+    ]  # fmt: skip
+    # championStats 가 없으면(옛 클라이언트·가짜 응답) self_state 줄도 없다
+    events.clear()
+    p.fetch = lambda: game_data(61.0)
+    p.poll_once()
+    assert not [e for e in events if e["kind"] == "self_state"]
+
+
 # ------------------------------------------------------------ FFmpeg
 
 
@@ -403,6 +440,11 @@ def test_core_session_passes_format_check_and_has_no_names(tmp_path):
         # 이름 칸이 JSON 키로 쓰이면 안 된다 (session.json 의 dropped_fields 값은 괜찮음)
         assert not any(f'"{k}":' in text for k in FORBIDDEN_NAME_KEYS), f.name
     assert '"H"' not in (session_dir / "inputs.jsonl").read_text(encoding="utf-8")
+
+    # 시간 맞추기: 게임 0.5초 = t 5000 = 영상 4700 → offset -4200, 기준점 3개
+    assert session.sync.status.value == "aligned"
+    assert session.sync.game_time_offset_ms == -4200.0
+    assert session.sync.fit_residual_ms_p95 == 0.0
 
 
 def test_core_without_video_file_is_incomplete(tmp_path):

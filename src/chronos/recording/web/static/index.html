@@ -841,6 +841,7 @@ async function openDrawer(id) {
     ["실제 fps", d.effective_fps == null ? "미측정" : `${d.effective_fps}`],
     ["채운 프레임", d.frames == null ? "—" : `${d.duplicated_frames} / ${d.frames} (${(100 * d.duplicated_frames / Math.max(1, d.frames)).toFixed(1)}%)`],
     ["버린 프레임", d.dropped_frames == null ? "—" : `${d.dropped_frames}`],
+    ["시간 맞추기", d.sync_status === "aligned" ? `맞음 · 오차 ${d.sync_residual_ms}ms` : d.sync_status === "warning" ? `주의 · 오차 ${d.sync_residual_ms ?? "?"}ms` : d.sync_status === "unaligned" ? "아직 안 함" : "기준점 없음"],
     ["경기", esc(d.match_id || "미확인")], ["팀", `<span class="${teamCls(d.player_team)}">${teamName(d.player_team)}</span>`], ["용량", fmtBytes(d.size_bytes)],
     ["입력", fmtNum(d.counts.inputs)], ["공식 이벤트", fmtNum(d.counts.game_events)], ["시계 기준점", fmtNum(d.counts.clock)],
   ].map(([k, v]) => `<div class="stat"><div class="k">${k}</div><div class="v">${v}</div></div>`).join("")}</div>

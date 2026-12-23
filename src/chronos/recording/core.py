@@ -39,6 +39,7 @@ from chronos.recording.session_format import (
     RecordingSession,
     sha256_file,
 )
+from chronos.recording.timeline import SessionTimeline
 
 RECORDER_VERSION = "0.1.0-prototype"
 
@@ -164,6 +165,7 @@ class RecordingCore:
         self.recent_inputs: deque[dict[str, Any]] = deque(maxlen=600)
         self.recent_events: deque[dict[str, Any]] = deque(maxlen=50)
         self.final_stats: dict[str, Any] | None = None  # stop() 뒤 채움
+        self._sync_fields: dict[str, Any] = {}  # stop() 때 시간 맞추기 결과
 
     @staticmethod
     def _tee(
@@ -251,7 +253,8 @@ class RecordingCore:
             },
             "sync": {
                 "relative_path": f"{rel}/{CLOCK_FILE}",
-                "status": "unaligned",  # 종료 후 처리 단계에서 맞춘다
+                "status": "unaligned",  # 녹화 중. 종료 때 timeline 으로 채운다
+                **self._sync_fields,
             },
             # 사용자 이름·컴퓨터 이름은 넣지 않는다
             "environment": {"os": platform.system(), "os_release": platform.release()},
@@ -397,6 +400,10 @@ class RecordingCore:
                     "조각 mp4 라 끊기기 전(마지막 1초 정도 제외)까지는 재생 가능"
                 )
             status = "incomplete"
+        # 시간 맞추기: 게임 시각 ↔ 영상 시각 차이를 계산해 sync 칸에 넣는다
+        tl = SessionTimeline.from_files(self.session_dir, start)
+        self._sync_fields = tl.sync_fields()
+        self.warnings.extend(tl.warnings())
         session = self._write_session(self._session_dict(status, **extra))
         # 끝난 뒤 관제 화면에 남겨 둘 마지막 숫자 (새로 기록하지 않고 녹화 중 값을 멈춰 둔다)
         self.final_stats = {

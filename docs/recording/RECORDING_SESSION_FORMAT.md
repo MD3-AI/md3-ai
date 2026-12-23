@@ -1,6 +1,7 @@
 # 녹화 세션 저장 형식 (`RecordingSession`) 초안
 
-- 상태: **초안 v0.1** · 작성: ODK2(A) · 2026-12-22
+- 상태: **초안 v0.2** · 작성: ODK2(A) · 2026-12-22, 0.2 갱신 2026-12-23
+- 0.2 변경: `game_events.jsonl` 에 `self_state` 줄(본인 챔피언 체력·자원·사거리) 추가, 키 허용 목록에 `A`(공격 이동)·`S`(정지) 추가, 녹화 종료 때 `sync` 칸 자동 계산. `rec-0.1` 세션도 그대로 읽힌다.
 - 범위: [설계서 3.2절](../CHRONOS_COACH_DESIGN.md#32-영상-녹화-파트-2026-12-22-추가) 녹화 파트가 남기는 파일의 구조
 - `schemas/` 반영 전 **B 확인 필요** (공통 계약). 지금은 녹화 파트 내부 모델로만 구현: `src/chronos/recording/session_format.py` (형식·검사·공통 계약 변환), `src/chronos/recording/synthetic.py` (합성 세션 생성). 실제 녹화 코드는 아직 없음.
 - 관련: [캡처 방식 비교](CAPTURE_OPTIONS.md), 공통 계약 `src/chronos/schemas/contracts.py`
@@ -31,7 +32,7 @@
 
 ```json
 {
-  "schema_version": "rec-0.1",
+  "schema_version": "rec-0.2",
   "session_id": "rec_20261222T153012_7f3a",
   "status": "completed",
   "recorder_version": "0.1.0",
@@ -74,7 +75,7 @@
     "method": "polling",
     "poll_hz": 200,
     "foreground_only": true,
-    "keys_allowlist": ["Q", "W", "E", "R", "D", "F", "1", "2", "3", "4", "5", "6", "7", "B", "TAB"],
+    "keys_allowlist": ["Q", "W", "E", "R", "D", "F", "A", "S", "1", "2", "3", "4", "5", "6", "7", "B", "TAB"],
     "coordinate_space": "screen_px",
     "coordinate_origin": "capture_region"
   },
@@ -154,10 +155,12 @@
 ```json
 {"t_ms": 24100, "kind": "game_time", "game_time_ms": 290}
 {"t_ms": 402150, "kind": "event", "event_id": 7, "event_name": "ChampionKill", "event_time_ms": 401870, "payload": {"killer": {"champion": "Jinx", "team": "red"}, "victim": {"champion": "Ahri", "team": "blue"}, "assisters": [{"champion": "Thresh", "team": "red"}]}}
+{"t_ms": 24100, "kind": "self_state", "game_time_ms": 290, "payload": {"current_health": 640.0, "max_health": 640.0, "resource_type": "MANA", "resource_value": 300.0, "resource_max": 300.0, "attack_range": 525.0, "move_speed": 330.0, "level": 1}}
 {"t_ms": 403100, "kind": "player_state", "players": [{"champion": "Jinx", "team": "red", "level": 9, "is_dead": false, "respawn_timer_s": 0.0, "item_ids": [3031, 3006], "kda": [4, 1, 3], "cs": 112}]}
 ```
 
-- `game_time`: 매 폴링마다. `clock.jsonl` 기준점 계산에 쓴다.
+- `game_time`: 매 폴링마다. 시간 맞추기(6절)에 쓴다.
+- `self_state` (0.2): 매 폴링마다. **녹화하는 사람 본인 챔피언만** (`activePlayer.championStats`). 본인 화면에 보이는 값이라 시야 등급은 `player_visible`. 화면 체력바 검출의 정답 확인, 사거리 원 그리기에 쓴다. 다른 플레이어의 체력·쿨타임은 API 가 주지도 않고 넣지도 않는다.
 - `event`: API 의 `eventdata` 중 새로 나온 것만. API 가 이름으로 주는 칸(`KillerName` 등)은 **같은 응답의 플레이어 목록으로 챔피언·팀으로 바꿔 저장**하고 이름은 버린다.
 - `player_state`: 플레이어 목록 요약 (10초마다 등 간격은 설정). 게임 안 점수판(Tab)에서 보이는 정보 범위라 시야 등급은 `player_visible` 로 본다 (B 와 [API 필드 등급표](../policies/API_FIELD_VISIBILITY.md)에 맞춰 확인).
 
@@ -170,6 +173,13 @@
 
 - `video_time_ms = t_ms - video.video_start_t_ms` (프레임 누락이 없다는 가정, R3 으로 확인).
 - 경기 종료 후 이 기준점들로 `game_time_ms ≈ video_time_ms + offset` 을 맞추고 잔차를 `sync.fit_residual_ms_p95` 에 기록한다.
+- 구현 (0.2, `src/chronos/recording/timeline.py`): 녹화 종료(`RecordingCore.stop()`) 때 자동 계산. 1초 간격 `game_time` 줄을 쓰고, 없으면 `clock.jsonl` 로 계산.
+  - 기울기는 1 로 고정하고 offset 은 중앙값. 게임 시각이 멈춘 값(로딩 화면의 0·10ms, 일시정지)은 모두 뺀다.
+  - offset 이 1.5초 넘게 바뀌면 구간을 나눈다 (일시정지·재접속). 변환은 구간별로 한다.
+  - `aligned`: 구간 1개, 점 3개 이상, 잔차 p95 ≤ 250ms. 그 밖은 `warning`, 점이 없으면 `unavailable`. `game_time_offset_ms` 는 점이 가장 많은 구간 값.
+  - 지난 세션 채우기: `python -m chronos.recording.timeline <세션 폴더> [--write]`.
+  - 실측 (이 PC, 2026-12-23 세션 5개): 잔차 p95 8.5~16ms, 모두 `aligned`. Live Client 응답 시간만큼(수십 ms) 밀릴 수 있다.
+- 읽는 쪽: `SessionTimeline.load(세션 폴더)` → `video_ms(게임 ms)`, `game_ms(영상 ms)`, `t_ms_from_game()`, `game_ms_from_t()`.
 - 공통 계약 연결: 각 줄 → `SyncAnchor(game_time_ms, video_time_ms, source="live_client")`, 묶음 → `SyncMap`.
 
 ## 7. 공통 계약과의 연결 (변경 제안 포함)
@@ -192,6 +202,7 @@
 - `data_policy.training_allowed` 가 `true` 면 경고 (합의 전).
 - 영상 파일이 있고 `sha256` 이 일치한다. `clock.jsonl` 의 `video_time_ms = t_ms - video_start_t_ms`.
 - `inputs.foreground_only` 는 `true` 만 허용 (끌 수 없음).
+- `schema_version` 은 `rec-0.1`, `rec-0.2` 둘 다 허용.
 
 ## 9. B 확인 요청
 
