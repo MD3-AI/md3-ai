@@ -4,6 +4,14 @@
 - 설정 파일: [labelstudio_hp_bars.xml](labelstudio_hp_bars.xml) · 계획: [YOLO 계획](YOLO_MICRO_PLAN.md)
 - 그림 출처: `scripts/extract_fight_frames.py` 로 뽑은 **본인 시점 녹화** 한타 프레임만 (관전자 영상 금지)
 
+## 작업 만들기
+
+1. 한타 프레임 뽑기: `python scripts/extract_fight_frames.py <세션 폴더>`
+2. 작업 파일: `python scripts/make_hp_bar_label_tasks.py <artifact_root>/vision/fight_frames/<세션> --target 300`
+   - 같은 간격으로 고른 그림을 `data/processed/label_candidates/hp_bars/<세션>/` (Git 제외)에 복사하고, 본인 시점 규칙 v1 박스를 **초안(predictions)** 으로 채운다. 초안은 정답이 아니다.
+3. Label Studio 를 `LOCAL_FILES_DOCUMENT_ROOT=<저장소>/data` 로 켜고 `tasks.json` 을 가져온다 (각자 로컬 스크립트, 계정·토큰은 Git 에 넣지 않음).
+4. 작업을 열면 초안 박스가 보인다. 틀린 것은 지우고, 빠진 것은 그리고, 라벨이 틀리면 바꾼 뒤 제출한다.
+
 ## 클래스
 
 | 라벨 | 뜻 | 화면에서 구분 |

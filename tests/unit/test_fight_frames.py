@@ -118,3 +118,58 @@ def test_script_saves_frames_csv_and_manifest(tmp_path):
     m = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
     assert m["session_id"] == "rec_fight" and m["frames_saved"] == 27
     assert m["data_policy"]["share_allowed"] is False
+
+
+def test_label_task_maker_selects_evenly_and_prefills_boxes(tmp_path):
+    spec = importlib.util.spec_from_file_location(
+        "make_hp_bar_label_tasks", ROOT / "scripts" / "make_hp_bar_label_tasks.py"
+    )
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    rows = [{"status": "ok", "file": f"f{i}.jpg"} for i in range(10)]
+    rows.append({"status": "out_of_range", "file": ""})
+    assert [r["file"] for r in mod.select_rows(rows, 4)] == [
+        "f0.jpg",
+        "f2.jpg",
+        "f5.jpg",
+        "f7.jpg",
+    ]
+    assert len(mod.select_rows(rows, 50)) == 10
+
+    # 합성 프레임 하나: 초록(나) 체력바 + 레벨 상자
+    src = tmp_path / "frames"
+    (src / "fight_001").mkdir(parents=True)
+    img = np.full((1080, 1920, 3), (95, 100, 105), np.uint8)
+    cv2.rectangle(img, (770, 394), (908, 416), (12, 12, 12), -1)
+    cv2.putText(
+        img, "11", (772, 409), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (235, 235, 235), 1
+    )
+    cv2.rectangle(img, (800, 400), (870, 410), (60, 150, 90), -1)
+    cv2.imwrite(str(src / "fight_001" / "a.png"), img)
+    (src / "manifest.json").write_text(
+        json.dumps({"session_id": "rec_t"}), encoding="utf-8"
+    )
+    with (src / "frames.csv").open("w", newline="", encoding="utf-8") as fh:
+        w = csv.DictWriter(fh, fieldnames=["file", "fight_id", "game_time_ms", "phase",
+                                           "rel_first_kill_ms", "status"])  # fmt: skip
+        w.writeheader()
+        w.writerow({"file": "fight_001/a.png", "fight_id": "fight_001", "game_time_ms": 1000,
+                    "phase": "during", "rel_first_kill_ms": 0, "status": "ok"})  # fmt: skip
+    ls_root = tmp_path / "data"
+    assert mod.main([str(src), "--ls-root", str(ls_root)]) == 0
+    out = ls_root / "processed" / "label_candidates" / "hp_bars" / "rec_t"
+    tasks = json.loads((out / "tasks.json").read_text(encoding="utf-8"))
+    assert tasks[0]["data"]["image"] == (
+        "/data/local-files/?d=processed/label_candidates/hp_bars/rec_t/a.png"
+    )
+    res = tasks[0]["predictions"][0]["result"]
+    assert [r["value"]["rectanglelabels"] for r in res] == [["self_hp_bar"]]
+    v = res[0]["value"]
+    # 박스가 레벨 상자(왼쪽)부터 틀 끝(오른쪽)까지 감싼다
+    assert v["x"] * 1920 / 100 < 772 and (v["x"] + v["width"]) * 1920 / 100 > 905
+    # Label Studio 폴더 밖으로 복사하라고 하면 거절
+    assert (
+        mod.main([str(src), "--ls-root", str(ls_root), "--out", str(tmp_path / "x")])
+        == 2
+    )
