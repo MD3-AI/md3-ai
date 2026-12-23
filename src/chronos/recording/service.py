@@ -100,6 +100,9 @@ class RecorderService:
         self._preflight_running = False
         self._stop_flag = threading.Event()
         self._watch_thread: threading.Thread | None = None
+        self._last_core: RecordingCore | None = (
+            None  # 끝난 뒤 화면에 멈춰 보여 줄 마지막 녹화
+        )
 
         self.demo_game = None
         if demo:
@@ -216,13 +219,17 @@ class RecorderService:
                 if cfg.inputs_enabled
                 else None
             )
-        return RecordingCore(
+        core = RecordingCore(
             artifact_root=self.store,
             config=cfg,
             capture_factory=cap,
             input_source=src,
             live_fetch=self._fetch if cfg.game_events_enabled else None,
         )
+        self._last_core = (
+            core  # 관제 화면을 닫아 둔 채 녹화해도 끝난 뒤 보여 줄 수 있게
+        )
+        return core
 
     # ---------------------------------------------------------------- 감시 스레드
     def start_watch(self, interval_s: float = 1.0) -> None:
@@ -351,16 +358,37 @@ class RecorderService:
         }
 
     def live_feed(self) -> dict[str, Any]:
-        """마우스 궤적·최근 이벤트 (녹화 중일 때만)."""
+        """마우스 궤적·최근 이벤트. 녹화가 끝나면 마지막 녹화 내용을 멈춘 채로 돌려준다.
+
+        새로 기록하는 것은 없다 (입력은 녹화 중·게임 창이 앞일 때만 기록, 12-22 합의).
+        끝난 뒤에는 녹화 중에 이미 모은 화면용 버퍼를 그대로 보여 줄 뿐이다.
+        """
         core = self.rec.core
-        if core is None:
+        if core is not None:
+            self._last_core = core
+            return {
+                "recording": True,
+                "session_id": core.session_dir.name,
+                "now_ms": core.clock(),
+                "region": list(core.config.region),
+                "inputs": list(core.recent_inputs)[-400:],
+                "events": list(core.recent_events)[-30:],
+            }
+        last = getattr(self, "_last_core", None)
+        if last is None:
             return {"recording": False, "inputs": [], "events": [], "now_ms": None}
+        inputs = list(last.recent_inputs)[-400:]
+        events = list(last.recent_events)[-30:]
+        # 시계를 마지막 기록 시각에 멈춘다 (화면의 '최근 2분'·'최근 3초'가 그 시점 기준이 됨)
+        frozen = max([r["t_ms"] for r in inputs] + [e["t_ms"] for e in events] + [0])
         return {
-            "recording": True,
-            "now_ms": core.clock(),
-            "region": list(core.config.region),
-            "inputs": list(core.recent_inputs)[-400:],
-            "events": list(core.recent_events)[-30:],
+            "recording": False,
+            "ended": True,
+            "session_id": last.session_dir.name,
+            "now_ms": frozen,
+            "region": list(last.config.region),
+            "inputs": inputs,
+            "events": events,
         }
 
     # ---------------------------------------------------------------- 세션

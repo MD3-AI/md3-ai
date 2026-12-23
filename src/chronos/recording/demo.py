@@ -91,7 +91,7 @@ class DemoCapture:
     def alive(self) -> bool:
         return True
 
-    def stop(self, timeout_s: float = 10.0) -> dict[str, Any]:
+    def stop(self, timeout_s: float = 30.0) -> dict[str, Any]:
         return {"exit_code": 0, "killed": False}
 
 

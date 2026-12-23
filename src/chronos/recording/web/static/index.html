@@ -59,6 +59,9 @@ button,input,select{font:inherit;color:inherit}
 /* ---------- 버튼 */
 /* hidden 속성이 .btn 같은 display 지정보다 항상 이기게 한다 (실제 모드에 데모 버튼이 보이던 문제) */
 [hidden]{display:none !important}
+/* 끝난 녹화를 멈춰 보여 줄 때: 살짝 흐리게 */
+.card.ended canvas{opacity:.6}
+.card.ended .sub{color:var(--warn)}
 .btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:32px;padding:0 12px;border-radius:var(--radius-sm);border:1px solid var(--border-2);background:var(--surface-2);font-size:13px;font-weight:600;cursor:pointer;transition:background .15s,border-color .15s,transform .05s;white-space:nowrap}
 .btn:hover{background:var(--surface-3);border-color:#384157}
 .btn:active{transform:translateY(1px)}
@@ -267,14 +270,14 @@ select:disabled{opacity:.45;cursor:not-allowed}
     <section class="card kpis span-4" id="kpis"></section>
 
     <!-- 실시간 -->
-    <section class="card span-5">
-      <div class="card-h"><h2>입력 활동</h2><span class="sub">최근 2분 · 초당</span>
+    <section class="card span-5" id="act-card">
+      <div class="card-h"><h2>입력 활동</h2><span class="sub" id="act-sub">최근 2분 · 초당</span>
         <div class="right legend"><span><i style="background:var(--accent)"></i>입력</span><span><i style="background:var(--red)"></i>클릭</span><span><i style="background:var(--warn)"></i>키</span></div></div>
       <div class="chart-wrap"><canvas id="activity"></canvas></div>
     </section>
 
-    <section class="card span-4">
-      <div class="card-h"><h2>마우스 궤적</h2><span class="sub">녹화 영역 기준 · 최근 약 3초</span></div>
+    <section class="card span-4" id="trail-card">
+      <div class="card-h"><h2>마우스 궤적</h2><span class="sub" id="trail-sub">녹화 영역 기준 · 최근 약 3초</span></div>
       <div class="trail-wrap"><canvas id="trail"></canvas><div class="empty" id="trail-empty" style="position:absolute;inset:0">녹화 중일 때 표시됩니다</div></div>
       <div class="keys" id="keys"></div>
     </section>
@@ -532,20 +535,36 @@ function renderStatus() {
 // ---------------------------------------------------------------- 실시간: 차트·궤적·이벤트
 const liveHist = []; // 초 단위 묶음 {sec, moves, clicks, keys}
 let lastLiveT = -1;
+let liveSid = null; // 화면에 그리고 있는 녹화 세션 (바뀌면 그래프를 비우고 새로 시작)
+let liveEnded = false; // 마지막 녹화를 멈춰 보여 주는 중인지
+let frozenSid = null; // 끝난 녹화를 멈춘 채 그린 세션 (같은 내용을 반복해 그리지 않게)
 async function pollLive() {
-  if (S && S.recording) {
-    try {
-      const L = await api("/api/live");
-      renderLive(L);
-    } catch (e) { /* 상태 폴링이 연결 표시를 맡음 */ }
-  } else {
-    clearLive();
-  }
-  setTimeout(pollLive, 300);
+  try {
+    const L = await api("/api/live");
+    if (L.session_id == null) clearLive();
+    else {
+      if (L.session_id !== liveSid) resetLive(L.session_id);
+      liveEnded = !L.recording;
+      if (L.recording) { frozenSid = null; renderLive(L); }
+      else if (frozenSid !== L.session_id) { renderLive(L); frozenSid = L.session_id; }
+      setLiveLabel(!L.recording);
+    }
+  } catch (e) { /* 상태 폴링이 연결 표시를 맡음 */ }
+  setTimeout(pollLive, S && S.recording ? 300 : 1500);
+}
+// 끝난 녹화는 '종료됨'으로 표시하고 멈춘 화면을 그대로 둔다 (새 기록은 없음)
+function setLiveLabel(ended) {
+  $("#act-sub").textContent = ended ? "마지막 녹화 · 종료됨 (끝나기 전 2분)" : "최근 2분 · 초당";
+  $("#trail-sub").textContent = ended ? "마지막 녹화 · 종료됨 (끝나기 전 약 3초)" : "녹화 영역 기준 · 최근 약 3초";
+  $("#act-card").classList.toggle("ended", ended); $("#trail-card").classList.toggle("ended", ended);
+}
+function resetLive(sid) {
+  liveSid = sid; frozenSid = null; lastLiveT = -1; liveHist.length = 0; seenEvents.clear();
+  $("#feed").innerHTML = "";
 }
 function clearLive() {
   if (lastLiveT === -2) return;
-  lastLiveT = -2; liveHist.length = 0; seenEvents.clear();
+  lastLiveT = -2; liveSid = null; liveHist.length = 0; seenEvents.clear();
   $("#trail-empty").style.display = "grid";
   $("#keys").innerHTML = "";
   drawTrail(null); drawActivity();
@@ -611,7 +630,7 @@ function drawActivity(nowSec) {
     ctx.beginPath(); ctx.moveTo(padL, y + 0.5); ctx.lineTo(w - 6, y + 0.5); ctx.stroke();
     ctx.fillText(String(Math.round((nice * g) / 2)), 4, y + 4);
   }
-  ["-2분", "-1분", "지금"].forEach((t, i) => ctx.fillText(t, padL + (pw * i) / 2 - (i === 2 ? 24 : i ? 12 : 0), h - 4));
+  ["-2분", "-1분", liveEnded ? "종료" : "지금"].forEach((t, i) => ctx.fillText(t, padL + (pw * i) / 2 - (i === 2 ? 24 : i ? 12 : 0), h - 4));
   if (nowSec == null) {
     ctx.fillStyle = "#5a6378"; ctx.textAlign = "center"; ctx.fillText("녹화 중일 때 표시됩니다", padL + pw / 2, 8 + ph / 2); ctx.textAlign = "start";
     return;

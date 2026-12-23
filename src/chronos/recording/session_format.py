@@ -117,11 +117,11 @@ class VideoInfo(Contract):
     dropped_frames: NonNegative | None = None  # 인코더가 버린 프레임 (FFmpeg drop)
     # 종료 후 FFmpeg 통계에서 채운다 (rec-0.1 에 추가한 선택 칸, 없으면 미측정)
     frames: NonNegative | None = None  # 파일에 들어간 프레임 수
-    duplicated_frames: NonNegative | None = (
-        None  # 새 화면이 늦어 직전 프레임을 복사해 채운 수
-    )
+    # FFmpeg 가 복사해 채운 프레임 수 (보통 0)
+    duplicated_frames: NonNegative | None = None
     # 실제로 새로 찍힌 화면 수 / 초 = (frames - duplicated_frames) / 길이.
-    # 로딩 화면처럼 화면이 안 바뀌어도 복사로 채워지므로 '부하 때문에 못 찍은 것'만 뜻하지는 않는다.
+    # 영상은 캡처된 간격 그대로(가변 fps) 저장하므로 설정 fps 보다 낮으면 그만큼 못 찍은 것이다.
+    # 단, 로딩 화면처럼 화면이 안 바뀌는 구간도 프레임이 적게 나온다.
     effective_fps: StrictFloat | None = Field(default=None, ge=0)
 
     @model_validator(mode="after")

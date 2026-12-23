@@ -293,11 +293,23 @@ def test_ffmpeg_capture_stop_reports_frame_stats(tmp_path):
     cap.start()
     info = cap.stop(timeout_s=0.1)
     assert info["stats"] == {
-        "frames": 90,
-        "duplicated": 9,
-        "dropped": 0,
-        "duration_ms": 3000,
-    }
+        "frames": 90, "duplicated": 9, "dropped": 0, "duration_ms": 3000, "speed_x1000": 1000,
+    }  # fmt: skip
+    assert not any("느림" in w for w in cap.warnings)
+
+
+def test_ffmpeg_capture_warns_when_encoding_slower_than_realtime(tmp_path):
+    def popen(cmd, log):
+        log.write(b"frame= 5502 fps=34 time=00:01:31.66 dup=8511 speed=0.568x\r")
+        return FakeProc()
+
+    cap = FfmpegCapture(
+        CaptureConfig(fps=60), tmp_path / "v.mp4", tmp_path / "f.log", FakeClock(),
+        ffmpeg="ffmpeg", popen=popen,
+    )  # fmt: skip
+    cap.start()
+    cap.stop(timeout_s=0.1)
+    assert any("느림 (속도 0.57배)" in w for w in cap.warnings)
 
 
 # ------------------------------------------------------------ 코어 전체
@@ -420,16 +432,22 @@ def test_pick_encoder_prefers_fastest_working(monkeypatch):
     assert fc.pick_encoder("ffmpeg") is None
 
 
-def test_qsv_command_zero_copy_and_constant_fps():
+def test_qsv_command_download_and_fragmented_mp4():
     from chronos.recording.ffmpeg_capture import CaptureConfig, build_command
 
     cmd = build_command(
         "ffmpeg", CaptureConfig(encoder="h264_qsv", fps=30), Path("v.mp4")
     )
-    assert "hwmap=derive_device=qsv,format=qsv" in cmd  # GPU 안에서 넘김 (복사 없음)
+    # hwmap(복사 없음)은 게임 중 약 8fps 라 쓰지 않는다 (12-23 실기)
+    assert "hwdownload,format=bgra,format=nv12" in cmd
+    assert not any("hwmap" in c for c in cmd)
     assert "-stats" in cmd  # 끝난 뒤 프레임 통계를 읽기 위해
-    i = cmd.index("-fps_mode")
-    assert cmd[i : i + 4] == ["-fps_mode", "cfr", "-r", "30"]  # 초반에도 일정한 fps
+    # 일정 fps 로 복사해 채우지 않는다 (느린 PC 에서 인코딩이 밀리는 악순환, 12-23 실기)
+    assert "-fps_mode" not in cmd and "cfr" not in cmd
+    # 강제 종료돼도 재생되는 조각 mp4 + 1초 키프레임
+    assert "+frag_keyframe+empty_moov+default_base_moof" in cmd
+    assert cmd[cmd.index("-g") + 1] == "30"
+    assert "+faststart" not in cmd
 
 
 def test_parse_ffmpeg_stats_reads_last_progress_line():
@@ -446,6 +464,7 @@ def test_parse_ffmpeg_stats_reads_last_progress_line():
         "duplicated": 1536,
         "dropped": 4,
         "duration_ms": 550000,
+        "speed_x1000": 990,
     }
     # dup/drop 이 0 이면 FFmpeg 는 안 찍는다
     assert (

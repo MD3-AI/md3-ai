@@ -79,7 +79,7 @@ class Capture(Protocol):
     @property
     def capture_method(self) -> str: ...
     def start(self) -> None: ...
-    def stop(self, timeout_s: float = 10.0) -> dict[str, Any]: ...
+    def stop(self, timeout_s: float = 30.0) -> dict[str, Any]: ...
 
 
 @dataclass(frozen=True)
@@ -391,5 +391,9 @@ class RecordingCore:
             status = "aborted" if aborted else "completed"
         else:
             self.warnings.append("영상 파일 없음 또는 강제 종료")
+            if video.is_file():
+                self.warnings.append(
+                    "조각 mp4 라 끊기기 전(마지막 1초 정도 제외)까지는 재생 가능"
+                )
             status = "incomplete"
         return self._write_session(self._session_dict(status, **extra))

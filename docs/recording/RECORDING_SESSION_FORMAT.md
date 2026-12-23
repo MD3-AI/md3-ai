@@ -123,7 +123,7 @@
 | `game.*` | 녹화 중에는 대부분 `null`. 종료 후 LCU 또는 Riot API 로 채우고 `resolved_by` 에 방법 기록. 못 찾으면 `null` 유지 + 경고 |
 | `game.player_participant_id` | 경기 내부 번호만 저장. Riot ID·PUUID 는 저장하지 않는다 |
 | `video.sha256` | 종료 후 계산. `completed` 면 필수 (`VideoArtifact` 필수 칸) |
-| `video.frames` · `duplicated_frames` · `dropped_frames` · `effective_fps` | 종료 후 FFmpeg `-stats` 마지막 줄에서 채운다(12-23 추가, 선택 칸). 영상은 일정한 fps(CFR)로 저장하고, 새 화면이 늦으면 직전 프레임을 복사해 채운다(`duplicated_frames`). `effective_fps = (frames - duplicated_frames) / 길이`. 로딩 화면처럼 화면이 안 바뀌어도 채워지므로 부하만 뜻하지는 않는다. 읽지 못하면 `null` + 경고. 통계가 있으면 `duration_ms` 도 FFmpeg 값으로 바꾼다 |
+| `video.frames` · `duplicated_frames` · `dropped_frames` · `effective_fps` | 종료 후 FFmpeg `-stats` 마지막 줄에서 채운다(12-23 추가, 선택 칸). 영상은 캡처된 간격 그대로(가변 fps) 저장하고 각 프레임에 실제 시각이 남는다(일정 fps 로 복사해 채우면 느린 PC 에서 인코딩이 밀리는 악순환이 생겨 12-23 실기 후 뺐다). `effective_fps = (frames - duplicated_frames) / 길이`, `duplicated_frames` 는 보통 0. 로딩 화면처럼 화면이 안 바뀌는 구간도 프레임이 적게 나온다. 인코딩 속도가 실시간의 0.95배 미만이면 경고를 남긴다. 영상은 1초 키프레임의 조각 mp4 라 강제 종료돼도 마지막 1초 정도만 잃는다. 읽지 못하면 `null` + 경고. 통계가 있으면 `duration_ms` 도 FFmpeg 값으로 바꾼다 |
 | `video.video_start_t_ms` | FFmpeg 가 첫 프레임을 쓴 시점의 `t_ms`. 정확도는 시험 R3 으로 확인 |
 | `inputs.keys_allowlist` | 이 목록 밖의 키는 **읽지도 않는다**. 채팅 글자가 남을 수 없게 하는 장치 |
 | `sync.status` | 공통 `SyncStatus` 값 (`aligned` / `warning` / `unaligned` / `unavailable`) |

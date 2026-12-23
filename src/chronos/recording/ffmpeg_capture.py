@@ -107,9 +107,10 @@ def build_command(ffmpeg: str, cfg: CaptureConfig, out_path: Path) -> list[str]:
         # ddagrab 은 GPU 메모리 프레임을 주고 nvenc 는 그대로 받을 수 있다
         cmd += ["-c:v", "h264_nvenc", "-preset", "p4", "-cq", str(cfg.quality)]
     elif cfg.encoder == "h264_qsv":
-        # 프레임을 GPU 안에서 그대로 넘긴다 (CPU 로 내려받았다 올리는 복사 없음).
-        # 내장 그래픽 PC 실측: 복사 방식보다 채운 프레임이 절반 이하
-        cmd += ["-vf", "hwmap=derive_device=qsv,format=qsv", "-c:v", "h264_qsv"]
+        # 프레임을 CPU 로 내려받아 nv12 로 바꾼 뒤 넘긴다.
+        # GPU 안에서 바로 넘기는 hwmap 은 바탕화면 시험에선 빨랐지만, 게임 중 실기에서
+        # 초당 약 8장밖에 못 찍었다 (내장 그래픽 PC, 12-23). 이 방식은 게임 중 약 27fps.
+        cmd += ["-vf", "hwdownload,format=bgra,format=nv12", "-c:v", "h264_qsv"]
         cmd += ["-global_quality", str(cfg.quality)]
     elif cfg.encoder == "libx264":
         # CPU 인코딩: GPU 프레임을 내려받아야 한다 (부하 큼)
@@ -117,10 +118,14 @@ def build_command(ffmpeg: str, cfg: CaptureConfig, out_path: Path) -> list[str]:
         cmd += ["-c:v", "libx264", "-preset", "veryfast", "-crf", str(cfg.quality)]
     else:
         raise ValueError(f"unsupported encoder: {cfg.encoder}")
-    # 일정한 프레임 간격(CFR): 화면이 안 바뀌거나(로딩 화면) 캡처가 늦으면 직전 프레임을 복사해 채운다.
-    # 그래서 초반에도 fps 가 떨어지지 않고, 채운 수는 로그의 dup 으로 남는다.
-    cmd += ["-fps_mode", "cfr", "-r", str(cfg.fps)]
-    cmd += ["-an", "-movflags", "+faststart", str(out_path)]
+    # 프레임 간격은 캡처된 그대로 둔다 (각 프레임에 실제 시각이 남는다).
+    # 일정한 fps(CFR)로 빈칸을 복사해 채우면, 인코더가 느린 PC 에서 복사본까지 인코딩하느라
+    # 더 밀리고 → 더 많이 채우는 악순환이 생긴다 (내장 그래픽 60fps 실기: 속도 0.2~0.6배, 강제 종료).
+    # 1초마다 키프레임 + 조각 mp4: 강제 종료돼도 마지막 1초 정도만 잃고 재생된다.
+    # (+faststart 는 끝날 때 파일 전체를 다시 써야 해서 종료가 늦고, 끊기면 통째로 못 연다)
+    cmd += ["-g", str(cfg.fps)]
+    cmd += ["-an", "-movflags", "+frag_keyframe+empty_moov+default_base_moof"]
+    cmd += [str(out_path)]
     return cmd
 
 
@@ -128,6 +133,7 @@ _STAT_RE = {
     "frames": re.compile(r"frame=\s*(\d+)"),
     "duplicated": re.compile(r"dup=\s*(\d+)"),
     "dropped": re.compile(r"drop=\s*(\d+)"),
+    "speed": re.compile(r"speed=\s*(\d+(?:\.\d+)?)x"),
     "time": re.compile(r"time=\s*(\d+):(\d+):(\d+(?:\.\d+)?)"),
 }
 
@@ -136,7 +142,8 @@ def parse_ffmpeg_stats(log_text: str) -> dict[str, int]:
     """FFmpeg -stats 로그의 마지막 진행 줄에서 프레임 통계를 읽는다.
 
     돌려주는 값: frames(파일에 쓴 프레임), duplicated(복사해 채운 프레임),
-    dropped(버린 프레임), duration_ms(영상 길이). 진행 줄이 없으면 빈 dict.
+    dropped(버린 프레임), duration_ms(영상 길이), speed_x1000(실시간 대비 속도×1000).
+    진행 줄이 없으면 빈 dict.
     dup/drop 은 0 이면 FFmpeg 가 안 찍으므로 0 으로 둔다.
     """
     lines = [ln for ln in re.split(r"[\r\n]+", log_text) if "frame=" in ln]
@@ -151,6 +158,11 @@ def parse_ffmpeg_stats(log_text: str) -> dict[str, int]:
     for key in ("duplicated", "dropped"):
         m = _STAT_RE[key].search(last)
         out[key] = int(m.group(1)) if m else 0
+    m = _STAT_RE["speed"].search(last)
+    if m:
+        out["speed_x1000"] = round(
+            float(m.group(1)) * 1000
+        )  # 실시간 대비 속도 (1000 = 1배)
     m = _STAT_RE["time"].search(last)
     if m:
         h, mi, sec = int(m.group(1)), int(m.group(2)), float(m.group(3))
@@ -208,7 +220,7 @@ class FfmpegCapture:
     def alive(self) -> bool:
         return self._proc is not None and self._proc.poll() is None
 
-    def stop(self, timeout_s: float = 10.0) -> dict[str, Any]:
+    def stop(self, timeout_s: float = 30.0) -> dict[str, Any]:
         """정상 종료 시도 → 시간 넘으면 강제 종료. 결과 정보를 돌려준다."""
         info: dict[str, Any] = {"exit_code": None, "killed": False}
         if self._proc is None:
@@ -234,6 +246,11 @@ class FfmpegCapture:
         stats = parse_ffmpeg_stats(text)
         if stats:
             info["stats"] = stats
+            speed = stats.get("speed_x1000")
+            if speed is not None and speed < 950:
+                self.warnings.append(
+                    f"인코딩이 실시간보다 느림 (속도 {speed / 1000:.2f}배): fps·해상도를 낮추세요"
+                )
         else:
             self.warnings.append("FFmpeg 프레임 통계를 읽지 못함 (실제 fps 미기록)")
         return info
