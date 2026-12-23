@@ -13,6 +13,17 @@
 
 param([Parameter(ValueFromRemainingArguments = $true)][string[]]$Rest)
 
+# VS Code 에디터 위 ▷ 버튼(PowerShell 확장)으로 실행하면 확장의 디버거 안에서 돌아서,
+# 확장이 끊기면(connect ETIMEDOUT 등) 녹화기도 같이 꺼진다.
+# 그래서 확장 안에서 실행된 경우 별도 창으로 다시 띄우고 여기서는 바로 끝낸다.
+if ($Host.Name -eq 'Visual Studio Code Host') {
+    $argList = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$PSCommandPath`"")
+    if ($Rest) { $argList += $Rest }  # 옵션이 없으면 $Rest 는 null 이라 그냥 더하면 오류가 난다
+    Start-Process powershell.exe -ArgumentList $argList -ErrorAction Stop
+    Write-Host '[chronos] 녹화기를 별도 창으로 띄웠습니다. 끌 때는 그 창을 X 로 닫으면 됩니다.' -ForegroundColor Cyan
+    return
+}
+
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 $env:PYTHONUTF8 = '1'

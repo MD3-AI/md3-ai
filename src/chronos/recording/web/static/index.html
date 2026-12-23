@@ -28,7 +28,7 @@ button,input,select{font:inherit;color:inherit}
 .muted{color:var(--muted)} .faint{color:var(--faint)}
 
 /* ---------- 상단 바 */
-.topbar{position:sticky;top:0;z-index:20;display:flex;align-items:center;gap:16px;padding:14px 24px;background:rgba(10,12,17,.82);backdrop-filter:blur(10px);border-bottom:1px solid var(--border)}
+.topbar{position:sticky;top:0;z-index:20;display:flex;align-items:center;gap:16px;padding:14px 24px;background:rgb(10,12,17);border-bottom:1px solid var(--border)}
 .brand{display:flex;align-items:center;gap:10px;font-weight:700;font-size:16px;letter-spacing:-.01em}
 .brand-mark{width:26px;height:26px;border-radius:8px;background:conic-gradient(from 210deg,var(--accent),#9b6bff,var(--rec),var(--accent));display:grid;place-items:center}
 .brand-mark::after{content:"";width:10px;height:10px;border-radius:50%;background:var(--bg)}
@@ -97,9 +97,8 @@ button,input,select{font:inherit;color:inherit}
 .ring .core{width:44px;height:44px;border-radius:50%;background:var(--faint);transition:.3s}
 .hero.is-rec .ring{border-color:rgba(255,77,94,.5)}
 .hero.is-rec .ring .core{background:var(--rec);box-shadow:0 0 30px rgba(255,77,94,.7)}
-.hero.is-rec .ring::after{content:"";position:absolute;inset:-1px;border-radius:50%;border:2px solid var(--rec);animation:pulse 1.6s ease-out infinite}
+.hero.is-rec .ring::after{content:"";position:absolute;inset:-1px;border-radius:50%;border:2px solid var(--rec);transform:scale(1.12);opacity:.45}
 .hero.is-game .ring .core{background:var(--ok)}
-@keyframes pulse{0%{transform:scale(1);opacity:.8}100%{transform:scale(1.35);opacity:0}}
 .hero-body{flex:1;min-width:0;position:relative}
 .hero-state{display:flex;align-items:center;gap:10px;font-size:13px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
 .hero.is-rec .hero-state{color:var(--rec)}
@@ -160,9 +159,7 @@ td.r,th.r{text-align:right}
 .b-warn{color:var(--warn);background:var(--warn-soft)}
 .b-bad{color:var(--rec);background:var(--rec-soft)}
 .b-rec{color:var(--rec);background:var(--rec-soft)}
-.b-rec::before{animation:blink 1s steps(2) infinite}
 .b-mute{color:var(--muted);background:var(--surface-3)}
-@keyframes blink{50%{opacity:0}}
 .table-empty{padding:40px;text-align:center;color:var(--faint)}
 
 /* ---------- 오른쪽 카드 */
@@ -449,6 +446,10 @@ function describeEvent(name, p = {}) {
 // ---------------------------------------------------------------- 상태
 let S = null, lastRecording = null, lastSession = null, settings = null;
 const rateHist = []; // {t, inputs, events}
+// 녹화 중에는 화면을 천천히 갱신하고, 끝없이 도는 애니메이션도 쓰지 않는다. 내장 그래픽 PC 에서는
+// 게임·녹화·이 화면이 GPU 하나를 나눠 쓰고, GPU 가 꽉 차면 녹화 프레임이 빠진다 (rec_..._6ad2 실측).
+// 저장되는 입력 기록과는 무관하다 (서버가 최근 400개를 주므로 1.5초면 화면에서도 거의 안 빠진다).
+const REC_POLL_MS = 1500;
 let connected = null;
 
 function setConn(ok) {
@@ -471,7 +472,7 @@ async function pollStatus() {
       renderSettingsLock();
     }
   } catch (e) { setConn(false); }
-  setTimeout(pollStatus, 700);
+  setTimeout(pollStatus, S && S.recording ? REC_POLL_MS : 700);
 }
 
 function renderStatus() {
@@ -550,7 +551,7 @@ async function pollLive() {
       setLiveLabel(!L.recording);
     }
   } catch (e) { /* 상태 폴링이 연결 표시를 맡음 */ }
-  setTimeout(pollLive, S && S.recording ? 300 : 1500);
+  setTimeout(pollLive, REC_POLL_MS);
 }
 // 끝난 녹화는 '종료됨'으로 표시하고 멈춘 화면을 그대로 둔다 (새 기록은 없음)
 function setLiveLabel(ended) {

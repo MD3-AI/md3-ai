@@ -12,6 +12,7 @@ Ctrl+C 로 끄면 녹화 중이던 세션은 '중지됨'으로 저장된다.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import secrets
 import signal
 import sys
@@ -21,6 +22,46 @@ from pathlib import Path
 
 from chronos.paths import artifact_root
 from chronos.recording.inputs import LOL_WINDOW_TITLE
+
+_CTRL_HANDLER = None  # ctypes 콜백은 지워지면 안 되므로 붙잡아 둔다
+
+
+def _on_console_close(shutdown) -> None:
+    """Windows: 터미널·창을 X 로 닫아도 녹화를 정상 마무리하고 끈다.
+
+    X 로 닫으면 Python 은 신호(SIGBREAK)를 받지 못하고 몇 초 뒤 강제로 끝난다.
+    그래서 Windows 콘솔 닫힘 알림(CTRL_CLOSE_EVENT)을 직접 받아, 그 몇 초 안에
+    FFmpeg 에 종료를 보내 영상 파일을 마무리하고 세션을 '중지됨'으로 저장한다.
+    """
+    global _CTRL_HANDLER
+    if sys.platform != "win32":
+        return
+    import ctypes
+    from ctypes import wintypes
+
+    done = threading.Event()
+
+    def handler(event: int) -> bool:
+        if event in (2, 5, 6):  # 창 닫힘, 로그오프, 시스템 종료
+            if not done.is_set():
+                done.set()
+                # 어차피 꺼지는 중이라 실패해도 멈추지 않고 최대한 마무리만 한다
+                with contextlib.suppress(Exception):
+                    shutdown()
+            return True
+        return False  # Ctrl+C 등은 원래대로 (KeyboardInterrupt)
+
+    proto = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.DWORD)
+    _CTRL_HANDLER = proto(handler)
+    ctypes.windll.kernel32.SetConsoleCtrlHandler(_CTRL_HANDLER, True)
+
+
+def _port_busy(host: str, port: int) -> bool:
+    import socket
+
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.settimeout(0.5)
+        return s.connect_ex(("127.0.0.1" if host == "0.0.0.0" else host, port)) == 0
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -45,6 +86,16 @@ def main(argv: list[str] | None = None) -> int:
             f"주의: {args.host} 로 열면 같은 네트워크의 다른 기기도 접속을 시도할 수 있습니다 (토큰 필요)."
         )
 
+    if _port_busy(args.host, args.port):
+        # 예전 녹화기가 아직 켜져 있으면 새로 켜지지 않고 바로 꺼지던 문제 → 이유를 알려준다
+        print(
+            f"\n  녹화기가 이미 켜져 있습니다 (포트 {args.port} 사용 중).\n"
+            "  - 켜져 있는 녹화기 창(검은 창)에서 Ctrl+C 로 끄고 다시 실행하세요.\n"
+            "  - 창을 못 찾겠으면 작업 관리자에서 python.exe 를 끝내세요.\n"
+            f"  - 다른 포트로 따로 켜려면: --port {args.port + 1}\n"
+        )
+        return 3
+
     import uvicorn
 
     from chronos.recording.service import RecorderService
@@ -63,6 +114,7 @@ def main(argv: list[str] | None = None) -> int:
     for name in ("SIGTERM", "SIGBREAK"):
         if hasattr(signal, name):
             signal.signal(getattr(signal, name), _as_interrupt)
+    _on_console_close(service.shutdown)
     service.start_watch()
     service.run_preflight()
 

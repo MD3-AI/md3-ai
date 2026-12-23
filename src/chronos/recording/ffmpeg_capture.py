@@ -1,4 +1,13 @@
-"""FFmpeg `ddagrab` 화면 녹화 (CAPTURE_OPTIONS.md 후보 A). Windows + FFmpeg 6.0 이상.
+"""FFmpeg 화면 녹화. Windows + FFmpeg 8.0 이상 (gfxcapture), ddagrab 만 쓸 때는 6.0 이상.
+
+캡처 방식 두 가지:
+- `wgc` (기본): Windows Graphics Capture(`gfxcapture`)로 **게임 창만** 찍는다. OBS 의 게임/창 캡처와 같은 방식.
+- `ddagrab`: 데스크톱 복제(DDA)로 모니터 전체를 찍는다 (CAPTURE_OPTIONS.md 후보 A).
+  내장 그래픽 PC 실측(rec_..._c682): 게임은 60~90fps 인데 DDA 로는 새 화면이 거의 안 들어와
+  같은 프레임이 최대 2초씩 반복됐다(복사 프레임 54%, 실효 13.9fps).
+  WGC 로 바꿔도 같은 끊김이 남았다(rec_..._6ad2). 심한 끊김은 GPU 사용률 합계가 96~100% 일 때만
+  나왔고, FFmpeg 의 GPU 우선순위를 HIGH 로 올려도 나아지지 않았다. 즉 캡처 방식보다 GPU 여유가 문제다.
+  WGC 가 시작하자마자 죽으면 ddagrab 으로 자동 전환한다.
 
 우리 코드는 FFmpeg 를 하위 프로세스로 켜고 끈다. 게임에는 아무것도 하지 않는다.
 - 시작: `ffmpeg -f lavfi -i ddagrab=... -c:v h264_nvenc ... video.mp4`
@@ -16,8 +25,10 @@ import os
 import re
 import shutil
 import subprocess
+import sys
+import time
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import IO, Any, Protocol
 
@@ -25,6 +36,8 @@ from typing import IO, Any, Protocol
 @dataclass(frozen=True)
 class CaptureConfig:
     fps: int = 60
+    source: str = "wgc"  # "wgc" (게임 창, gfxcapture) | "ddagrab" (모니터 전체)
+    window_exe: str = "League of Legends.exe"  # wgc 가 찾을 게임 실행 파일 (정규식)
     encoder: str = "h264_nvenc"  # GPU PC 시험 기준. 없으면 libx264
     output_idx: int = 0  # 몇 번째 모니터
     region: tuple[int, int, int, int] | None = (
@@ -66,7 +79,13 @@ def encoder_works(ffmpeg: str, encoder: str, *, timeout: float = 15.0) -> bool:
     pix = "nv12" if encoder == "h264_qsv" else "yuv420p"
     cmd = [ffmpeg, "-hide_banner", "-loglevel", "error", "-f", "lavfi"]
     cmd += ["-i", "color=c=black:s=640x360:r=30:d=0.2", "-pix_fmt", pix]
-    cmd += ["-c:v", encoder, "-f", "null", "-"]
+    cmd += ["-c:v", encoder]
+    if encoder == "h264_qsv":
+        cmd += [
+            "-low_power",
+            "1",
+        ]  # 실제 녹화와 같은 조건. 안 되는 PC 는 libx264 로 넘어간다
+    cmd += ["-f", "null", "-"]
     try:
         out = subprocess.run(
             cmd,
@@ -90,27 +109,47 @@ def pick_encoder(
     return None
 
 
+def _source_filter(cfg: CaptureConfig) -> str:
+    if cfg.source == "wgc":
+        # 게임 창 전체 (region 은 쓰지 않는다: 전체 화면 게임이면 모니터 영역과 같다)
+        return ":".join(
+            [
+                "gfxcapture=window_exe=" + cfg.window_exe,
+                f"max_framerate={cfg.fps}",
+                f"capture_cursor={int(cfg.draw_mouse)}",
+            ]
+        )
+    if cfg.source == "ddagrab":
+        opts = [
+            f"output_idx={cfg.output_idx}",
+            f"framerate={cfg.fps}",
+            f"draw_mouse={int(cfg.draw_mouse)}",
+        ]
+        if cfg.region is not None:
+            x, y, w, h = cfg.region
+            opts += [f"offset_x={x}", f"offset_y={y}", f"video_size={w}x{h}"]
+        return "ddagrab=" + ":".join(opts)
+    raise ValueError(f"unsupported source: {cfg.source}")
+
+
 def build_command(ffmpeg: str, cfg: CaptureConfig, out_path: Path) -> list[str]:
     """FFmpeg 명령어 목록. 실행하지 않고 만들기만 한다 (테스트 가능)."""
-    opts = [
-        f"output_idx={cfg.output_idx}",
-        f"framerate={cfg.fps}",
-        f"draw_mouse={int(cfg.draw_mouse)}",
-    ]
-    if cfg.region is not None:
-        x, y, w, h = cfg.region
-        opts += [f"offset_x={x}", f"offset_y={y}", f"video_size={w}x{h}"]
     # -stats: 끝난 뒤 로그에서 실제 프레임 수·채운(dup)·버린(drop) 수를 읽기 위해 남긴다
     cmd = [ffmpeg, "-hide_banner", "-loglevel", "warning", "-stats", "-y"]
-    cmd += ["-f", "lavfi", "-i", "ddagrab=" + ":".join(opts)]
+    # 두 방식 모두 GPU 메모리(d3d11) 프레임을 주므로 아래 인코더 설정은 같다
+    cmd += ["-f", "lavfi", "-i", _source_filter(cfg)]
     if cfg.encoder == "h264_nvenc":
         # ddagrab 은 GPU 메모리 프레임을 주고 nvenc 는 그대로 받을 수 있다
         cmd += ["-c:v", "h264_nvenc", "-preset", "p4", "-cq", str(cfg.quality)]
     elif cfg.encoder == "h264_qsv":
-        # 프레임을 CPU 로 내려받아 nv12 로 바꾼 뒤 넘긴다.
-        # GPU 안에서 바로 넘기는 hwmap 은 바탕화면 시험에선 빨랐지만, 게임 중 실기에서
-        # 초당 약 8장밖에 못 찍었다 (내장 그래픽 PC, 12-23). 이 방식은 게임 중 약 27fps.
-        cmd += ["-vf", "hwdownload,format=bgra,format=nv12", "-c:v", "h264_qsv"]
+        # 프레임을 GPU 안에서 그대로 넘기고(hwmap) 저전력(고정 회로) 인코더로 압축한다.
+        # 게임과 녹화가 GPU 하나를 나눠 쓰므로, 녹화가 3D 유닛을 덜 쓸수록 프레임이 덜 빠진다.
+        # UHD 730, 게임 중 10초씩 2회 (12-23): FFmpeg 3D 사용률은 이 방식 6%, hwdownload 19%,
+        # hwdownload+저전력 10%. 저전력 없이 hwmap 만 쓰면 GPU 가 꽉 찰 때 크게 끊긴다 (실효 9~18fps).
+        # 대신 파일은 저전력을 끈 것보다 약 1.8배 크다.
+        cmd += ["-vf", "hwmap=derive_device=qsv,format=qsv", "-c:v", "h264_qsv"]
+        # B-프레임 끔: 켜면 타임스탬프가 꼬인다 (Non-monotonic DTS 경고 358번, rec_..._564d)
+        cmd += ["-preset", "veryfast", "-bf", "0", "-low_power", "1"]
         cmd += ["-global_quality", str(cfg.quality)]
     elif cfg.encoder == "libx264":
         # CPU 인코딩: GPU 프레임을 내려받아야 한다 (부하 큼)
@@ -178,15 +217,74 @@ class Process(Protocol):
     def kill(self) -> None: ...
 
 
+_JOB: Any = None
+
+
+def _kill_with_parent(proc: subprocess.Popen) -> None:
+    """Windows: 이 프로세스(녹화기)가 어떻게 죽든 FFmpeg 도 같이 죽게 묶는다 (Job Object).
+
+    녹화기가 강제 종료되면 FFmpeg 가 고아로 남아 계속 녹화하던 문제를 막는다.
+    Job 핸들은 일부러 닫지 않는다: 녹화기 프로세스가 끝날 때 OS 가 닫고, 그때 FFmpeg 를 끝낸다.
+    """
+    global _JOB
+    if sys.platform != "win32":
+        return
+    import ctypes
+    from ctypes import wintypes
+
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    if _JOB is None:
+
+        class Basic(ctypes.Structure):
+            _fields_ = [
+                ("PerProcessUserTimeLimit", ctypes.c_int64),
+                ("PerJobUserTimeLimit", ctypes.c_int64),
+                ("LimitFlags", wintypes.DWORD),
+                ("MinimumWorkingSetSize", ctypes.c_size_t),
+                ("MaximumWorkingSetSize", ctypes.c_size_t),
+                ("ActiveProcessLimit", wintypes.DWORD),
+                ("Affinity", ctypes.c_size_t),
+                ("PriorityClass", wintypes.DWORD),
+                ("SchedulingClass", wintypes.DWORD),
+            ]
+
+        class Extended(ctypes.Structure):
+            _fields_ = [
+                ("Basic", Basic),
+                ("IoInfo", ctypes.c_uint64 * 6),
+                ("ProcessMemoryLimit", ctypes.c_size_t),
+                ("JobMemoryLimit", ctypes.c_size_t),
+                ("PeakProcessMemoryUsed", ctypes.c_size_t),
+                ("PeakJobMemoryUsed", ctypes.c_size_t),
+            ]
+
+        k32.CreateJobObjectW.restype = wintypes.HANDLE
+        job = k32.CreateJobObjectW(None, None)
+        info = Extended()
+        info.Basic.LimitFlags = 0x2000  # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+        ok = k32.SetInformationJobObject(
+            wintypes.HANDLE(job), 9, ctypes.byref(info), ctypes.sizeof(info)
+        )
+        if not job or not ok:
+            return  # 못 묶어도 녹화는 계속 (최악이면 예전처럼 고아가 남을 뿐)
+        _JOB = job
+    k32.AssignProcessToJobObject(
+        wintypes.HANDLE(_JOB),
+        wintypes.HANDLE(int(proc._handle)),  # type: ignore[attr-defined]
+    )
+
+
 def _popen(cmd: list[str], log: IO[bytes]) -> Process:
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)  # Windows 에서 검은 창 안 띄움
-    return subprocess.Popen(
+    proc = subprocess.Popen(
         cmd,
         stdin=subprocess.PIPE,
         stdout=subprocess.DEVNULL,
         stderr=log,
         creationflags=flags,
     )
+    _kill_with_parent(proc)
+    return proc
 
 
 @dataclass
@@ -199,12 +297,14 @@ class FfmpegCapture:
     popen: Callable[[list[str], IO[bytes]], Process] = _popen
     started_t_ms: int | None = None
     warnings: list[str] = field(default_factory=list)
+    startup_check_s: float = 2.0  # wgc 가 이 시간 안에 죽으면 ddagrab 으로 바꾼다
+    sleep: Callable[[float], None] = time.sleep
     _proc: Process | None = None
     _log: IO[bytes] | None = None
 
     @property
     def capture_method(self) -> str:
-        return "ffmpeg_ddagrab"
+        return "ffmpeg_gfxcapture" if self.cfg.source == "wgc" else "ffmpeg_ddagrab"
 
     def start(self) -> None:
         exe = self.ffmpeg or find_ffmpeg()
@@ -213,6 +313,20 @@ class FfmpegCapture:
         self._log = self.log_path.open("wb")
         self._proc = self.popen(build_command(exe, self.cfg, self.out_path), self._log)
         self.started_t_ms = self.clock_ms()
+        if self.cfg.source == "wgc":
+            # 창을 못 찾거나 WGC 를 못 쓰는 PC 면 FFmpeg 가 곧바로 끝난다 → 모니터 캡처로 다시 시작
+            self.sleep(self.startup_check_s)
+            if self._proc.poll() is not None:
+                self._log.close()
+                self.warnings.append(
+                    "WGC(게임 창) 캡처 시작 실패 → ddagrab(모니터 전체)로 전환. 끊김이 생길 수 있음"
+                )
+                self.cfg = replace(self.cfg, source="ddagrab")
+                self._log = self.log_path.open("ab")
+                self._proc = self.popen(
+                    build_command(exe, self.cfg, self.out_path), self._log
+                )
+                self.started_t_ms = self.clock_ms()
         self.warnings.append(
             "video_start_t_ms = FFmpeg 프로세스 시작 시각 (R3 실측 전)"
         )

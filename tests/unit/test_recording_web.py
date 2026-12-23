@@ -199,3 +199,13 @@ def test_page_hidden_attribute_beats_button_style():
 
     html = (STATIC / "index.html").read_text(encoding="utf-8")
     assert "[hidden]{display:none !important}" in html
+
+
+def test_page_stays_light_while_recording():
+    """관제 화면이 GPU 를 써서 녹화 프레임을 빼앗지 않게: 무한 애니메이션 금지, 녹화 중 느린 갱신."""
+    from chronos.recording.web.app import STATIC
+
+    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    assert "infinite" not in html
+    assert "S.recording ? REC_POLL_MS" in html  # 상태
+    assert "setTimeout(pollLive, REC_POLL_MS)" in html  # 그래프·궤적

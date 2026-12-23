@@ -56,7 +56,7 @@
   "video": {
     "relative_path": "recordings/rec_20261222T153012_7f3a/video.mp4",
     "sha256": "sha256:…",
-    "capture_method": "ffmpeg_ddagrab",
+    "capture_method": "ffmpeg_gfxcapture",
     "encoder": "h264_nvenc",
     "width": 1920, "height": 1080, "fps": 60.0,
     "capture_region_px": [0, 0, 1920, 1080],

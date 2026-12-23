@@ -225,8 +225,45 @@ def test_live_client_poller_dedups_events_and_writes_clock():
 # ------------------------------------------------------------ FFmpeg
 
 
+def test_build_command_default_is_wgc_game_window(tmp_path):
+    cmd = build_command("ffmpeg", CaptureConfig(fps=30), tmp_path / "v.mp4")
+    grab = cmd[cmd.index("-i") + 1]
+    assert grab.startswith("gfxcapture=window_exe=League of Legends.exe")
+    assert "max_framerate=30" in grab
+    # 강제 종료돼도 직전까지 재생되도록 조각 mp4 로 쓴다
+    assert "+frag_keyframe+empty_moov+default_base_moof" in cmd
+
+
+def test_wgc_start_failure_falls_back_to_ddagrab(tmp_path):
+    cmds = []
+
+    class Dead:
+        stdin = None
+
+        def poll(self):
+            return 1  # 창을 못 찾아 바로 끝남
+
+    class Alive(Dead):
+        def poll(self):
+            return None
+
+    def popen(cmd, _log):
+        cmds.append(cmd)
+        return Dead() if len(cmds) == 1 else Alive()
+
+    cap = FfmpegCapture(
+        CaptureConfig(), tmp_path / "v.mp4", tmp_path / "f.log", lambda: 5,
+        ffmpeg="ffmpeg", popen=popen, sleep=lambda _s: None,
+    )  # fmt: skip
+    cap.start()
+    assert cmds[0][cmds[0].index("-i") + 1].startswith("gfxcapture=")
+    assert cmds[1][cmds[1].index("-i") + 1].startswith("ddagrab=")
+    assert cap.capture_method == "ffmpeg_ddagrab"
+    assert any("WGC" in w for w in cap.warnings)
+
+
 def test_build_command_nvenc_with_region(tmp_path):
-    cfg = CaptureConfig(region=(10, 20, 1280, 720))
+    cfg = CaptureConfig(source="ddagrab", region=(10, 20, 1280, 720))
     cmd = build_command("ffmpeg", cfg, tmp_path / "v.mp4")
     grab = cmd[cmd.index("-i") + 1]
     assert grab.startswith("ddagrab=")
@@ -432,15 +469,15 @@ def test_pick_encoder_prefers_fastest_working(monkeypatch):
     assert fc.pick_encoder("ffmpeg") is None
 
 
-def test_qsv_command_download_and_fragmented_mp4():
+def test_qsv_command_low_power_and_fragmented_mp4():
     from chronos.recording.ffmpeg_capture import CaptureConfig, build_command
 
     cmd = build_command(
         "ffmpeg", CaptureConfig(encoder="h264_qsv", fps=30), Path("v.mp4")
     )
-    # hwmap(복사 없음)은 게임 중 약 8fps 라 쓰지 않는다 (12-23 실기)
-    assert "hwdownload,format=bgra,format=nv12" in cmd
-    assert not any("hwmap" in c for c in cmd)
+    # GPU 안에서 넘기고 저전력 인코더를 쓴다: 게임과 겹치는 GPU 사용이 가장 적었다 (12-23 실기)
+    assert "hwmap=derive_device=qsv,format=qsv" in cmd
+    assert cmd[cmd.index("-low_power") + 1] == "1"
     assert "-stats" in cmd  # 끝난 뒤 프레임 통계를 읽기 위해
     # 일정 fps 로 복사해 채우지 않는다 (느린 PC 에서 인코딩이 밀리는 악순환, 12-23 실기)
     assert "-fps_mode" not in cmd and "cfr" not in cmd
