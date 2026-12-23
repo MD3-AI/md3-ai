@@ -69,6 +69,14 @@ def test_manual_record_start_stop_and_live_feed(client, svc):
     assert stop == {"session_id": sid, "status": "completed"}
     assert client.post("/api/record/stop", headers=H).status_code == 409
 
+    # 끝난 뒤 상태: 실시간 값은 없고, 마지막 녹화의 최종 숫자를 따로 준다
+    st2 = client.get("/api/status", headers=H).json()
+    assert st2["live"] is None and st2["last"]["session_id"] == sid
+    assert (
+        st2["last"]["inputs"] >= st["live"]["inputs"]
+        and st2["last"]["status"] == "completed"
+    )
+
     # 끝난 뒤에도 마지막 녹화의 입력 활동·궤적을 멈춘 채로 돌려준다 (새 기록 없음)
     ended = client.get("/api/live", headers=H).json()
     assert ended["recording"] is False and ended["ended"] is True
@@ -85,6 +93,7 @@ def test_manual_record_start_stop_and_live_feed(client, svc):
 
 
 def test_live_feed_empty_before_any_recording(client):
+    assert client.get("/api/status", headers=H).json()["last"] is None
     live = client.get("/api/live", headers=H).json()
     assert (
         live["recording"] is False and live["inputs"] == [] and live["now_ms"] is None

@@ -47,7 +47,11 @@ class CaptureConfig:
     quality: int = 23  # nvenc -cq / x264 -crf (낮을수록 고화질)
 
 
-ENCODER_PREFERENCE = ("h264_nvenc", "h264_qsv", "libx264")  # 빠른(=게임 부담 적은) 순서
+# 게임 부담이 적은 순서. NVIDIA 는 인코딩 전용 칩(NVENC)이라 게임과 안 싸운다.
+# NVIDIA 가 없으면 CPU(x264)를 Intel 내장(qsv)보다 먼저 쓴다: 게임이 내장 그래픽을 꽉 쓰면
+# qsv 는 밀린다. 내장 그래픽 PC(i5-12400 + UHD 730) 게임 중 실측: x264 27.9fps, qsv 5.2fps (12-23).
+# CPU 가 약해 x264 가 밀리면 '인코딩이 실시간보다 느림' 경고가 남는다.
+ENCODER_PREFERENCE = ("h264_nvenc", "libx264", "h264_qsv")
 
 
 def find_ffmpeg() -> str | None:
@@ -102,7 +106,7 @@ def encoder_works(ffmpeg: str, encoder: str, *, timeout: float = 15.0) -> bool:
 def pick_encoder(
     ffmpeg: str, candidates: tuple[str, ...] = ENCODER_PREFERENCE
 ) -> str | None:
-    """이 PC 에서 되는 인코더 중 가장 빠른 것 (NVIDIA → Intel → CPU 순)."""
+    """이 PC 에서 되는 인코더 중 게임 부담이 가장 적은 것 (NVIDIA → CPU → Intel 순)."""
     for enc in candidates:
         if encoder_works(ffmpeg, enc):
             return enc

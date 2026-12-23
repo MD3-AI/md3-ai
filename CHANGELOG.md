@@ -4,6 +4,22 @@
 
 ## 2026-12-23
 
+### ODK2 · 녹화 관제: 끝난 뒤에도 상단 숫자(게임 시각·입력·이벤트 등) 유지
+
+- **변경 내용** — `RecordingCore.stop()`이 마지막 숫자(`final_stats`: 게임 시각, 입력·이벤트·시계 기준점 합계, 빈 구간·경고 수, 상태, 실제 fps)를 남기고, `/api/status`가 녹화가 없을 때 `last`로 돌려준다. 관제 상단 숫자 칸이 '—' 대신 "마지막 녹화 · 종료됨"과 함께 최종 값을 보여 주고, '게임 창' 칸은 끝난 뒤 '영상 실제 fps'로 바뀐다(24 미만이면 주황).
+- **이유** — 사용자 요청: 게임이 끝나면 상단 숫자가 전부 '—'가 되어 방금 녹화를 확인할 수 없었다. 새로 기록하는 것은 없다.
+- **검증** — `python -m pytest tests -q` 144개 통과(웹 테스트에 종료 후 `last` 확인 추가).
+- **팀원 확인** — 녹화 개발 도구 내부 수정, B 담당 영역·`schemas/` 변경 없음.
+- **다음 작업** — ODK2: CPU 인코딩으로 한 판 녹화 후 확인.
+
+### ODK2 · 녹화: 내장 그래픽 PC 는 CPU 인코딩 우선, 녹화 방식 비교 시험 도구
+
+- **변경 내용** — 인코더 자동 선택 순서를 NVIDIA → **CPU(x264)** → Intel(qsv)로 바꿨다(`ENCODER_PREFERENCE`). `scripts/windows/bench_capture.py`·`.bat`을 추가했다: 게임 중 실행하면 7가지 녹화 방식(화면 복제/게임 창 캡처 × Intel/Intel 저전력/CPU × 1080p/720p)을 15초씩 돌려 실제 fps 를 잰다(영상 저장 없음, 결과 JSON 만 `%LOCALAPPDATA%\ChronosCoach\bench_last.json`). README·CAPTURE_OPTIONS 의 순서 설명을 고쳤다.
+- **이유** — 사용자는 게임 프레임 제한을 걸지 않으므로(최대 fps 선호) 약한 그래픽에서도 녹화가 끊기면 안 된다. 게임 중 Ctrl+F 와 영상 fps 를 맞대 보니 게임이 76~95fps 로 달릴 때 녹화는 7~14fps 였다(내장 그래픽을 게임이 독점).
+- **검증** — 내장 그래픽 PC(i5-12400 + UHD 730) 연습 게임 중 시험(자동 녹화가 동시에 돌던 조건): CPU 인코딩 27.9fps, 게임 창+CPU 25.7, 게임 창+Intel 저전력 22.4, 720p+Intel 저전력 22.2, 720p+CPU 18.3, Intel 저전력 16.4, **지금까지의 기본(Intel) 5.2**. 같은 시간 게임 fps 는 CPU 구간이 Intel 구간보다 뚜렷이 낮지 않았다(장면 영향이 더 큼). 그래픽 우선순위 올리기(OBS 방식)는 다른 프로세스에 거부(0xC000000D), ddagrab 뒤 `scale_d3d11` 축소는 이 FFmpeg 에서 실패. `python -m pytest tests -q` 통과. **CPU 인코딩 기본값으로 실제 한 판 녹화는 아직.**
+- **팀원 확인** — 녹화 파트 내부 수정, `schemas/`·B 담당 영역 변경 없음. **ljs3837 의 같은 날 수정(6080232: 기본 캡처 WGC, Intel 은 hwmap+저전력)과 합쳐졌다.** 합친 결과 기본은 'WGC 게임 창 캡처 + CPU(x264)'이고 ljs3837 의 Intel 설정은 Intel 을 고를 때 쓰인다. 두 측정(ljs3837: WGC+Intel 저전력 26.59fps, ODK2: 화면 복제+CPU 27.9fps·WGC+CPU 25.7fps)이 장면·시간이 달라 우열이 확정되지 않았다 → 기본 인코더(CPU vs Intel 저전력) **합의 필요**. 시험 도구가 두 개(`scripts/bench_capture.py`, `scripts/windows/bench_capture.py`)라 하나로 합칠지도 정해야 한다.
+- **다음 작업** — ODK2: CPU 인코딩으로 자동 녹화만 켠 한 판에서 영상 실제 fps(27 이상 목표)와 게임 fps 확인.
+
 ### ljs3837 · 게임 중 녹화 끊김 완화, 창을 닫아도 안전한 종료
 
 - **변경 내용** — `ffmpeg_capture.py`: 기본 캡처를 게임 창(WGC, `gfxcapture`)으로 바꾸고 2초 안에 실패하면 `ddagrab`으로 다시 시작한다. Intel(qsv)은 `hwmap`과 저전력 인코더(`-low_power 1`)를 쓰고 B-프레임을 껐다. 인코더 시험도 같은 옵션으로 해서 안 되는 PC 는 `libx264`로 넘어간다. FFmpeg 를 Windows Job Object 로 묶어 녹화기가 죽으면 같이 끝나게 했다. `record_web.py`: 콘솔 창을 X 로 닫아도 녹화를 마무리하고, 포트가 사용 중이면 이유를 알려 준다. `start_recorder.ps1`: VS Code ▷ 버튼으로 실행하면 별도 창으로 띄운다. `index.html`: 무한 애니메이션과 흐림 효과를 빼고 녹화 중 갱신을 1.5초로 늦췄다. 설정 비교용 `scripts/bench_capture.py`를 추가했다.

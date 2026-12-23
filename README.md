@@ -153,7 +153,7 @@ API와 `demo`는 `logs/analysis-YYYY-MM-DD.log`에 UTC 날짜 기준으로 실�
 
 - Python 3.12·FFmpeg 가 없으면 winget 으로 설치할지 묻는다. 가상환경과 의존성은 알아서 준비한다(저장소 밖 `%LOCALAPPDATA%\ChronosCoach`).
 - 브라우저에 녹화 관제가 열린다. 본인 게임이 시작되면 자동으로 녹화하고 끝나면 멈춘다(관전·리플레이 제외).
-- 인코더는 이 PC 에서 되는 것 중 가장 빠른 것(NVIDIA → Intel → CPU)을 자동으로 고른다.
+- 인코더는 이 PC 에서 되는 것 중 게임 부담이 가장 적은 것(NVIDIA → CPU → Intel)을 자동으로 고른다.
 - 녹화 파일은 `artifacts\recordings\`(Git 제외)에 저장된다. 다른 플레이어 정보가 들어 있으니 공유·커밋하지 않는다.
 - 화면만 미리 보려면 `start_recorder.bat --demo`(가짜 게임). WSL 터미널에서는 `scripts/windows/start_recorder.sh --demo`. 자세한 내용은 [녹화 방식 비교](docs/recording/CAPTURE_OPTIONS.md).
 

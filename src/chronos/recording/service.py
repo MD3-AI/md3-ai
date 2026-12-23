@@ -334,6 +334,11 @@ class RecorderService:
     def status(self) -> dict[str, Any]:
         core = self.rec.core
         live = core.live_stats() if core else None
+        # 녹화가 끝나면 마지막 녹화의 최종 숫자를 따로 준다 (화면이 '—'로 비지 않게)
+        last_core = self._last_core if core is None else None
+        last = None
+        if last_core is not None and last_core.final_stats is not None:
+            last = {**last_core.final_stats, "session_id": last_core.session_dir.name}
         try:
             du = shutil.disk_usage(
                 self.store if self.store.exists() else self.store.parent
@@ -353,6 +358,7 @@ class RecorderService:
             "hold_until_game_ends": self.rec.hold_until_game_ends,
             "auto": self.rec.auto,
             "live": live,
+            "last": last,
             "uptime_s": time.time() - self.started_at,
             "log_seq": self._log_seq,
         }

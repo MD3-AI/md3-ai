@@ -62,6 +62,7 @@ button,input,select{font:inherit;color:inherit}
 /* 끝난 녹화를 멈춰 보여 줄 때: 살짝 흐리게 */
 .card.ended canvas{opacity:.6}
 .card.ended .sub{color:var(--warn)}
+.kpis.ended .kpi .s{color:var(--warn)}
 .btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:32px;padding:0 12px;border-radius:var(--radius-sm);border:1px solid var(--border-2);background:var(--surface-2);font-size:13px;font-weight:600;cursor:pointer;transition:background .15s,border-color .15s,transform .05s;white-space:nowrap}
 .btn:hover{background:var(--surface-3);border-color:#384157}
 .btn:active{transform:translateY(1px)}
@@ -518,15 +519,24 @@ function renderStatus() {
     const a = rateHist[Math.max(0, rateHist.length - 4)], b = rateHist[rateHist.length - 1];
     rate = (b.inputs - a.inputs) / Math.max(0.001, (b.t - a.t) / 1000);
   }
-  const fg = L.foreground;
+  // 녹화 중이면 실시간 값, 끝났으면 마지막 녹화의 최종 값 (S.last), 둘 다 없으면 '—'
+  const ended = !S.recording && S.last != null;
+  const K = S.recording ? L : (S.last || {});
+  const has = S.recording || ended;
+  if (!S.recording) rateHist.length = 0;
+  const fg = S.recording ? L.foreground : null;
+  const endNote = "마지막 녹화 · 종료됨";
   const kpis = [
-    ["게임 시각", S.recording ? ms2(L.game_time_ms) : "—", "Live Client 기준", ""],
-    ["입력", S.recording ? fmtNum(L.inputs) : "—", rate == null ? "초당 —" : `초당 ${rate.toFixed(0)}`, ""],
-    ["공식 이벤트", S.recording ? fmtNum(L.game_events) : "—", "게임 시각·킬·오브젝트", ""],
-    ["시계 기준점", S.recording ? fmtNum(L.clock_anchors) : "—", "영상 ↔ 게임 시각", ""],
-    ["게임 창", !S.recording || fg == null ? "—" : fg ? "앞" : "뒤", fg === false ? "기록 멈춤" : "뒤로 가면 기록 멈춤", fg === false ? "warn" : ""],
-    ["빈 구간 · 경고", S.recording ? `${fmtNum(L.gaps)} · ${fmtNum(L.warnings)}` : "—", L.capture_alive === false ? "화면 녹화 멈춤!" : "창 전환·API 끊김", L.capture_alive === false ? "bad" : L.warnings ? "warn" : ""],
+    ["게임 시각", has ? ms2(K.game_time_ms) : "—", ended ? `${endNote} · 끝난 시점` : "Live Client 기준", ""],
+    ["입력", has ? fmtNum(K.inputs) : "—", ended ? `${endNote} · 합계` : rate == null ? "초당 —" : `초당 ${rate.toFixed(0)}`, ""],
+    ["공식 이벤트", has ? fmtNum(K.game_events) : "—", ended ? `${endNote} · 합계` : "게임 시각·킬·오브젝트", ""],
+    ["시계 기준점", has ? fmtNum(K.clock_anchors) : "—", ended ? `${endNote} · 합계` : "영상 ↔ 게임 시각", ""],
+    ended
+      ? ["영상 실제 fps", K.effective_fps == null ? "미측정" : String(K.effective_fps), `${endNote} · 상태 ${esc(K.status || "?")}`, K.effective_fps != null && K.effective_fps < 24 ? "warn" : ""]
+      : ["게임 창", fg == null ? "—" : fg ? "앞" : "뒤", fg === false ? "기록 멈춤" : "뒤로 가면 기록 멈춤", fg === false ? "warn" : ""],
+    ["빈 구간 · 경고", has ? `${fmtNum(K.gaps)} · ${fmtNum(K.warnings)}` : "—", ended ? endNote : K.capture_alive === false ? "화면 녹화 멈춤!" : "창 전환·API 끊김", K.capture_alive === false ? "bad" : K.warnings ? "warn" : ""],
   ];
+  $("#kpis").classList.toggle("ended", ended);
   $("#kpis").innerHTML = kpis.map(([k, v, s, c]) => `<div class="kpi ${c}"><div class="k">${k}</div><div class="v">${v}</div><div class="s">${s}</div></div>`).join("");
 
   // 보관 현황 (상단)

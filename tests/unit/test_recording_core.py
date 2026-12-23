@@ -457,15 +457,18 @@ def test_find_ffmpeg_looks_in_winget_packages(tmp_path, monkeypatch):
     assert fc.find_ffmpeg() == "custom.exe"
 
 
-def test_pick_encoder_prefers_fastest_working(monkeypatch):
+def test_pick_encoder_prefers_least_game_load(monkeypatch):
     from chronos.recording import ffmpeg_capture as fc
 
-    works = {"h264_nvenc": False, "h264_qsv": True, "libx264": True}  # NVIDIA 없는 PC
+    # NVIDIA 없는 내장 그래픽 PC: Intel(qsv)보다 CPU(x264)가 먼저 (게임 중 qsv 5.2fps, 12-23)
+    works = {"h264_nvenc": False, "libx264": True, "h264_qsv": True}
     monkeypatch.setattr(fc, "encoder_works", lambda _exe, enc: works[enc])
-    assert fc.pick_encoder("ffmpeg") == "h264_qsv"
-    works["h264_qsv"] = False
     assert fc.pick_encoder("ffmpeg") == "libx264"
     works["libx264"] = False
+    assert fc.pick_encoder("ffmpeg") == "h264_qsv"
+    works["h264_nvenc"] = True
+    assert fc.pick_encoder("ffmpeg") == "h264_nvenc"
+    works.update(h264_nvenc=False, h264_qsv=False)
     assert fc.pick_encoder("ffmpeg") is None
 
 

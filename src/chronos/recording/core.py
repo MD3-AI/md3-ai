@@ -163,6 +163,7 @@ class RecordingCore:
         # 관제 화면용 최근 기록 (메모리만, 파일에 따로 쓰지 않음)
         self.recent_inputs: deque[dict[str, Any]] = deque(maxlen=600)
         self.recent_events: deque[dict[str, Any]] = deque(maxlen=50)
+        self.final_stats: dict[str, Any] | None = None  # stop() 뒤 채움
 
     @staticmethod
     def _tee(
@@ -396,4 +397,14 @@ class RecordingCore:
                     "조각 mp4 라 끊기기 전(마지막 1초 정도 제외)까지는 재생 가능"
                 )
             status = "incomplete"
-        return self._write_session(self._session_dict(status, **extra))
+        session = self._write_session(self._session_dict(status, **extra))
+        # 끝난 뒤 관제 화면에 남겨 둘 마지막 숫자 (새로 기록하지 않고 녹화 중 값을 멈춰 둔다)
+        self.final_stats = {
+            **self.live_stats(),
+            "elapsed_ms": end_t,
+            "foreground": None,
+            "capture_alive": None,
+            "status": status,
+            "effective_fps": extra.get("effective_fps"),
+        }
+        return session
