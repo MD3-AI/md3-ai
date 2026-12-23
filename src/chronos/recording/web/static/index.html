@@ -57,6 +57,8 @@ button,input,select{font:inherit;color:inherit}
 .span-12{grid-column:span 12}.span-8{grid-column:span 8}.span-4{grid-column:span 4}.span-5{grid-column:span 5}.span-3{grid-column:span 3}
 
 /* ---------- 버튼 */
+/* hidden 속성이 .btn 같은 display 지정보다 항상 이기게 한다 (실제 모드에 데모 버튼이 보이던 문제) */
+[hidden]{display:none !important}
 .btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:32px;padding:0 12px;border-radius:var(--radius-sm);border:1px solid var(--border-2);background:var(--surface-2);font-size:13px;font-weight:600;cursor:pointer;transition:background .15s,border-color .15s,transform .05s;white-space:nowrap}
 .btn:hover{background:var(--surface-3);border-color:#384157}
 .btn:active{transform:translateY(1px)}

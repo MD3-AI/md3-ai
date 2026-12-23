@@ -170,3 +170,11 @@ def test_orphan_recording_sessions_are_marked_incomplete(tmp_path):
     row = svc.sessions()[0]
     assert row["status"] == "incomplete"
     assert any("비정상 종료" in w for w in svc.detail(sid)["warnings"])
+
+
+def test_page_hidden_attribute_beats_button_style():
+    """실제 모드에서 데모 버튼이 보이던 문제: .btn 의 display 가 hidden 속성을 덮어썼다."""
+    from chronos.recording.web.app import STATIC
+
+    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    assert "[hidden]{display:none !important}" in html

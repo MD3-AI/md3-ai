@@ -304,7 +304,8 @@ def test_core_session_passes_format_check_and_has_no_names(tmp_path):
     clock.t = 300
     session_dir = core.start(threaded=False)
     assert (
-        json.loads((session_dir / "session.json").read_text())["status"] == "recording"
+        json.loads((session_dir / "session.json").read_text(encoding="utf-8"))["status"]
+        == "recording"
     )
 
     for t in (1000, 2000, 3000):
@@ -331,7 +332,7 @@ def test_core_session_passes_format_check_and_has_no_names(tmp_path):
         assert not any(n in text for n in FAKE_NAMES), f.name
         # 이름 칸이 JSON 키로 쓰이면 안 된다 (session.json 의 dropped_fields 값은 괜찮음)
         assert not any(f'"{k}":' in text for k in FORBIDDEN_NAME_KEYS), f.name
-    assert '"H"' not in (session_dir / "inputs.jsonl").read_text()
+    assert '"H"' not in (session_dir / "inputs.jsonl").read_text(encoding="utf-8")
 
 
 def test_core_without_video_file_is_incomplete(tmp_path):
