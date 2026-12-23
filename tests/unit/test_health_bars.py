@@ -82,3 +82,49 @@ def test_params_scale_with_screen_width():
 def test_rejects_non_color_image():
     with pytest.raises(ValueError):
         detect_health_bars(np.zeros((10, 10), np.uint8))
+
+
+# ---- 본인 시점(pov) 색 규칙: 나 초록, 아군 파랑, 적 빨강 (팀과 상관없음)
+GREEN = (60, 150, 90)  # BGR, HSV 약 (55, 153, 150) = 실측한 내 체력바 색
+
+
+def test_pov_scheme_finds_self_ally_enemy():
+    img = _frame()
+    _bar(img, 600, 400, GREEN, hp=0.7)
+    _bar(img, 900, 400, BLUE)
+    _bar(img, 1200, 300, RED, hp=0.3)
+    bars = sorted(detect_health_bars(img, scheme="pov"), key=lambda b: b.x)
+    assert [(b.team, b.side) for b in bars] == [
+        ("green", "self"),
+        ("blue", "ally"),
+        ("red", "enemy"),
+    ]
+    assert bars[0].hp_ratio == pytest.approx(0.7, abs=0.05)
+
+
+def test_team_scheme_ignores_green_and_leaves_side_empty():
+    img = _frame()
+    _bar(img, 600, 400, GREEN)
+    _bar(img, 900, 400, BLUE)
+    bars = detect_health_bars(img)
+    assert [(b.team, b.side) for b in bars] == [("blue", None)]
+
+
+def test_pov_keeps_only_one_self_bar():
+    img = _frame()
+    _bar(img, 600, 400, GREEN, hp=1.0)
+    _bar(img, 1000, 250, GREEN, hp=0.4)  # 두 번째 초록은 이펙트 등으로 본다
+    selfs = [b for b in detect_health_bars(img, scheme="pov") if b.side == "self"]
+    assert [(b.x, b.y) for b in selfs] == [(600, 400)]
+
+
+def test_side_for_maps_colors():
+    from chronos.vision.health_bars import side_for
+
+    assert side_for("green", "pov") == "self"
+    assert side_for("red", "pov") == "enemy"
+    assert side_for("red", "team", "red") == "ally"
+    assert side_for("blue", "team", "red") == "enemy"
+    assert side_for("blue", "team") == "unknown"
+    with pytest.raises(ValueError):
+        detect_health_bars(_frame(), scheme="spectator")

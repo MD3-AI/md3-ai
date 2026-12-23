@@ -113,7 +113,8 @@ def test_script_saves_frames_csv_and_manifest(tmp_path):
         and rows[0]["requested_video_time_ms"] == "11000"
     )
     assert all(r["status"] == "ok" and (out / r["file"]).is_file() for r in rows)
-    assert rows[0]["hp_bars_ally"] == "0"  # 단색 화면이라 체력바 없음
+    assert rows[0]["hp_bars_self"] == "0"  # 단색 화면이라 체력바 없음
+    assert rows[0]["hp_bars_ally"] == "0" and rows[0]["hp_bars_enemy"] == "0"
     m = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
     assert m["session_id"] == "rec_fight" and m["frames_saved"] == 27
     assert m["data_policy"]["share_allowed"] is False

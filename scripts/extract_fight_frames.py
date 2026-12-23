@@ -48,7 +48,7 @@ from chronos.vision.frames import iter_frames_at
 TOOL_VERSION = "fight-frames-0.1"
 CSV_FIELDS = [
     "file", "fight_id", "game_time_ms", "requested_video_time_ms", "video_time_ms",
-    "rel_first_kill_ms", "phase", "status", "hp_bars_ally", "hp_bars_enemy",
+    "rel_first_kill_ms", "phase", "status", "hp_bars_self", "hp_bars_ally", "hp_bars_enemy",
 ]  # fmt: skip
 
 
@@ -143,12 +143,15 @@ def main(argv: list[str] | None = None) -> int:
     write_opts = [] if args.png else [cv2.IMWRITE_JPEG_QUALITY, 95]
     my_team = (
         session.game.player_team
-    )  # blue/red → 아군/적 변환용 (없으면 팀 색 그대로 못 바꿈)
+    )  # 기록용 (본인 시점은 색만으로 나/아군/적을 안다)
     detect = None
     if args.detect:
+        from functools import partial
+
         from chronos.vision.health_bars import detect_health_bars
 
-        detect = detect_health_bars
+        # 녹화는 본인 시점: 나 초록, 아군 파랑, 적 빨강
+        detect = partial(detect_health_bars, scheme="pov")
 
     # 영상 시각 없는 요청(시간 맞추기 범위 밖)은 영상에서 읽지 않는다
     readable = [r for r in plan if r.video_time_ms is not None]
@@ -161,7 +164,7 @@ def main(argv: list[str] | None = None) -> int:
             "file": "", "fight_id": r.fight_id, "game_time_ms": r.game_time_ms,
             "requested_video_time_ms": r.video_time_ms, "video_time_ms": "",
             "rel_first_kill_ms": r.rel_first_kill_ms, "phase": r.phase,
-            "status": "no_video_time", "hp_bars_ally": "", "hp_bars_enemy": "",
+            "status": "no_video_time", "hp_bars_self": "", "hp_bars_ally": "", "hp_bars_enemy": "",
         }  # fmt: skip
         if r.video_time_ms is not None:
             assert next(by_req) is r
@@ -176,9 +179,8 @@ def main(argv: list[str] | None = None) -> int:
                 saved += 1
                 if detect is not None:
                     bars = detect(f.image)
-                    if my_team:
-                        row["hp_bars_ally"] = sum(b.team == my_team for b in bars)
-                        row["hp_bars_enemy"] = sum(b.team != my_team for b in bars)
+                    for side in ("self", "ally", "enemy"):
+                        row[f"hp_bars_{side}"] = sum(b.side == side for b in bars)
         rows.append(row)
 
     with (out / "frames.csv").open("w", newline="", encoding="utf-8") as fh:
@@ -204,7 +206,7 @@ def main(argv: list[str] | None = None) -> int:
         "fights": [f.summary() for f in fights],
         "frames_planned": len(plan),
         "frames_saved": saved,
-        "rule_detector": "vision.health_bars (관전 영상 기준 조정, POV 미검증)" if detect else None,
+        "rule_detector": "vision.health_bars scheme=pov (본인 시점 색 v1)" if detect else None,
         "data_policy": {
             "capture_mode": "pov_recording",
             "contains_third_party_info": True,
@@ -217,13 +219,14 @@ def main(argv: list[str] | None = None) -> int:
     )
     print(f"저장: {saved}장 → {out}")
     if detect is not None:
-        found = [r for r in rows if r["hp_bars_ally"] != "" or r["hp_bars_enemy"] != ""]
-        zero = sum(
-            1
-            for r in found
-            if (r["hp_bars_ally"] or 0) + (r["hp_bars_enemy"] or 0) == 0
+        found = [r for r in rows if r["hp_bars_self"] != ""]
+        n = max(1, len(found))
+        with_self = sum(1 for r in found if r["hp_bars_self"])
+        print(
+            f"규칙 체력바 탐지 (프레임 {len(found)}장): 내 체력바 찾음 {with_self / n:.0%}, "
+            f"평균 아군 {sum(r['hp_bars_ally'] for r in found) / n:.2f}개, "
+            f"적 {sum(r['hp_bars_enemy'] for r in found) / n:.2f}개"
         )
-        print(f"규칙 체력바 탐지: 체력바 0개인 프레임 {zero}/{len(found)}")
     return 0
 
 

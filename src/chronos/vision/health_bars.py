@@ -10,20 +10,29 @@
 출력 좌표는 화면 픽셀(screen_px)이다. 월드 좌표가 아니다.
 hp_ratio 는 채움 길이 / 체력바 전체 길이로, 화면에서 잰 추정값이다 (실제 체력 수치 아님).
 
-측정 조건: 리플레이를 팀 시야로 녹화한 1914x1070 영상 (체력바 색 = 팀 색).
-  게임 중 본인 시점 녹화는 체력바 색 규칙이 다를 수 있다 (내 챔피언 초록 등) → 미검증.
-실험 기록: docs/vision/experiments/2026-12-22_health_bar_rule_v0.md
+색 규칙 두 가지 (scheme):
+- "team" (관전·리플레이): 체력바 색 = 팀 색 (파랑 팀 파랑, 빨강 팀 빨강). 1914x1070 리플레이로 조정.
+- "pov" (게임 중 본인 시점 녹화, 기본 색 설정): 나 = 초록, 아군 = 파랑, 적 = 빨강.
+  어느 팀이든 아군은 항상 파랑이다. 2026-12-23 실제 녹화 1920x1080 프레임 200장으로 색 범위를 쟀다.
+  색약 모드 등 색 설정을 바꾼 사람은 맞지 않는다 (미검증).
+실험 기록: docs/vision/experiments/2026-12-22_health_bar_rule_v0.md,
+          docs/vision/experiments/2026-12-23_health_bar_pov_v1.md
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+from typing import Literal
 
 import cv2
 import numpy as np
 
 # 설정값을 잰 화면 너비(px). 다른 해상도는 길이 값을 이 비율로 바꾼다.
 REFERENCE_SCREEN_WIDTH_PX = 1914
+
+ColorScheme = Literal["team", "pov"]
+# 본인 시점 색 → 관계. 관전 색(team)은 녹화자 팀을 알아야 바꿀 수 있다 (side_for 참고).
+POV_SIDE = {"green": "self", "blue": "ally", "red": "enemy"}
 
 
 @dataclass(frozen=True)
@@ -70,16 +79,34 @@ class HealthBar:
     y: int  # 체력 채움 위쪽
     w: int  # 채움 길이
     h: int
-    team: str  # "blue" / "red" (팀 색. 아군/적 변환은 녹화자 팀으로)
+    team: (
+        str  # 체력바 색 "blue" / "red" / "green"(pov 의 나). team 방식이면 팀 색과 같음
+    )
     hp_ratio: float  # 채움 길이 / 전체 길이 (0~1, 추정)
+    side: str | None = (
+        None  # "self" / "ally" / "enemy" (pov 는 바로 채움, team 은 None)
+    )
 
 
-def _team_masks(hsv: np.ndarray) -> dict[str, np.ndarray]:
+def side_for(color: str, scheme: ColorScheme, player_team: str | None = None) -> str:
+    """체력바 색 → 관계. 모르면 "unknown"."""
+    if scheme == "pov":
+        return POV_SIDE.get(color, "unknown")
+    if player_team in ("blue", "red") and color in ("blue", "red"):
+        return "ally" if color == player_team else "enemy"
+    return "unknown"
+
+
+def _team_masks(hsv: np.ndarray, scheme: ColorScheme = "team") -> dict[str, np.ndarray]:
     h, s, v = cv2.split(hsv)
-    return {
+    masks = {
         "blue": (h >= 92) & (h <= 110) & (s >= 100) & (v >= 160),
         "red": ((h >= 165) | (h <= 8)) & (s >= 140) & (v >= 100),
     }
+    if scheme == "pov":
+        # 내 체력바 초록: 실측(5~95%) H 54~56, S 148~164, V 143~162 → 여유를 두고 잡음
+        masks["green"] = (h >= 45) & (h <= 65) & (s >= 110) & (v >= 110)
+    return masks
 
 
 def _in_ui_zone(x: int, yc: int, w_img: int, h_img: int, p: HealthBarParams) -> bool:
@@ -93,9 +120,17 @@ def _in_ui_zone(x: int, yc: int, w_img: int, h_img: int, p: HealthBarParams) -> 
 
 
 def detect_health_bars(
-    frame_bgr: np.ndarray, params: HealthBarParams | None = None
+    frame_bgr: np.ndarray,
+    params: HealthBarParams | None = None,
+    *,
+    scheme: ColorScheme = "team",
 ) -> list[HealthBar]:
-    """화면 프레임 → 챔피언 체력바 목록 (채움이 긴 순)."""
+    """화면 프레임 → 챔피언 체력바 목록 (채움이 긴 순).
+
+    scheme="pov" 면 초록(나)도 찾고 side 를 채운다. 나는 한 명뿐이라 초록은 가장 긴 것 하나만 남긴다.
+    """
+    if scheme not in ("team", "pov"):
+        raise ValueError(f"unknown color scheme: {scheme}")
     if frame_bgr.ndim != 3 or frame_bgr.shape[2] != 3:
         raise ValueError(f"expected BGR image, got shape {frame_bgr.shape}")
     h_img, w_img = frame_bgr.shape[:2]
@@ -106,7 +141,7 @@ def detect_health_bars(
     digit = (v > 170) & (s < 80)
     L = p.bar_length_px
     found: list[HealthBar] = []
-    for team, mask in _team_masks(hsv).items():
+    for team, mask in _team_masks(hsv, scheme).items():
         m = cv2.morphologyEx(
             mask.astype(np.uint8), cv2.MORPH_CLOSE, np.ones((1, 5), np.uint8)
         )
@@ -137,11 +172,14 @@ def detect_health_bars(
                 continue
             if not (p.box_digit_min_px <= n_digit <= p.box_digit_max_px):
                 continue
-            found.append(HealthBar(x, y, w, hh, team, min(1.0, w / L)))
+            side = POV_SIDE[team] if scheme == "pov" else None
+            found.append(HealthBar(x, y, w, hh, team, min(1.0, w / L), side))
     # 같은 바가 두 번 잡히면 하나만
     found.sort(key=lambda b: -b.w)
     kept: list[HealthBar] = []
     for b in found:
+        if b.side == "self" and any(k.side == "self" for k in kept):
+            continue  # 나는 한 명. 더 짧은 초록은 이펙트 등으로 본다
         if all(abs(b.x - k.x) > 10 or abs(b.y - k.y) > 8 for k in kept):
             kept.append(b)
     return kept
