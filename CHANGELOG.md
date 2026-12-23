@@ -4,6 +4,14 @@
 
 ## 2026-12-23
 
+### ljs3837 · 브라우저 영상 복기와 전적별 리플레이 열기
+
+- **변경 내용** — 첫 화면에서 MP4·WebM을 열고 체력 바 위치를 지정하면 체력 급락과 저체력 지속 구간을 복기 후보로 표시한다. 직접 선택한 영상은 서버로 보내지 않는다. `api/video.py`는 LoL 하이라이트 목록, 경기 ID별 녹화본 재생, 같은 패치의 `.rofl` 실행 요청을 로컬 접속에만 제공한다. 전적 전용 서버 `api/shared.py`, 사용자 PC 실행기 `replay_desktop.py`, 키를 입력받는 `run.py server --riot`를 추가했다. `history.py`는 누락된 경기 필드와 잘못된 Riot 응답·키를 처리한다. README에 사용법과 배포 절차를 적었다.
+- **이유** — Riot 키 없이도 본인 영상으로 복기를 시작하고, 전적에서 해당 경기의 녹화본이나 리플레이를 바로 열기 위해서다.
+- **검증** — Windows `chronos312`에서 `python -m pytest tests -q` 137개 통과, 1개 실패. 실패한 `test_core_session_passes_format_check_and_has_no_names`는 `c449df6`만 따로 실행해도 실패한다. `PYTHONUTF8=1`에서는 138개 모두 통과했다. 변경한 Python 파일은 `ruff check`와 `ruff format --check` 통과. 리플레이 실행은 가짜 실행 파일로만 테스트했다. **체력 추정 정확도, 브라우저 화면 동작, 실제 LoL 리플레이 실행, 실행 파일 빌드는 이번 푸시에서 확인하지 않았다.**
+- **팀원 확인** — 재설치와 데이터 이전은 필요 없다. `schemas/` 변경 없음. 영상 연결은 `recording/session_format.py`를 가져다 쓰므로 세션 형식을 바꿀 때 알려야 한다. ODK2: `tests/unit/test_recording_core.py` 307행의 `read_text()`에 `encoding="utf-8"`을 지정해야 한글 Windows에서 통과한다.
+- **다음 작업** — ljs3837: 실제 영상과 리플레이로 화면 동작과 체력 추정 오차 확인. ODK2: 위 테스트 인코딩 수정.
+
 ### ODK2 · 녹화 웹 관제 Windows 실행기와 인코더 자동 선택
 
 - **변경 내용** — `scripts/windows/start_recorder.bat`(더블클릭)·`start_recorder.ps1`을 추가했다. Python 3.12 와 FFmpeg 를 찾고 없으면 winget 설치를 묻는다. 가상환경은 저장소 밖(`%LOCALAPPDATA%\ChronosCoach\venv-py312`)에 만들고 `pyproject.toml`이 바뀌었을 때만 의존성을 다시 설치한 뒤 웹 관제를 실행한다. `ffmpeg_capture.py`: winget 설치 위치에서도 FFmpeg 를 찾고(`find_ffmpeg`), 합성 화면으로 인코더를 짧게 시험해 되는 것 중 가장 빠른 것을 고른다(`encoder_works`·`pick_encoder`, NVIDIA → Intel → CPU). Intel(qsv) 명령은 nv12 로 바꿔 넘기게 고쳤다. `service.py`: 실제 모드 시작 시 인코더를 자동으로 고르고 NVIDIA 가 아니면 30fps 로 시작한다. WSL 터미널용 바로가기 `start_recorder.sh`(Windows 실행기를 대신 부름)와, `.bat`·`.ps1`을 CRLF 로 받게 하는 `.gitattributes`를 추가했다(`.bat`은 ASCII 로 둔다: cmd.exe 가 UTF-8 한글을 잘못 읽음). README 에 실행 방법을 추가했다.

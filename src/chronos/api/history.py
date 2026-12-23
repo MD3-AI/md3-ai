@@ -1,13 +1,15 @@
 """전적 검색과 종료 경기 선택. 실제 경기와 합성 예제의 분석 경로를 분리한다."""
 
 import os
+from contextlib import contextmanager
 from urllib.parse import quote
 
 import httpx2
 from dotenv import dotenv_values
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
+from chronos.api.video import is_local, playback_kind
 from chronos.paths import ROOT
 
 router = APIRouter()
@@ -77,6 +79,27 @@ def fetch(client, path):
         raise HTTPException(502, "Riot 데이터 요청에 실패했습니다.") from exc
 
 
+@contextmanager
+def riot_session(riot_id):
+    """외부 응답의 필수 구조가 다르면 원본 데이터 없이 오류를 반환한다."""
+    try:
+        with client_for(riot_id) as client:
+            yield client
+    except (KeyError, TypeError, AttributeError, ValueError) as exc:
+        raise HTTPException(
+            502, "Riot 응답에 필요한 경기 정보가 없습니다. 잠시 후 다시 시도하세요."
+        ) from exc
+
+
+def counter(player_data, name):
+    value = player_data.get(name)
+    if value is None:
+        return 0
+    if type(value) is not int or value < 0:
+        raise ValueError("invalid KDA")
+    return value
+
+
 def client_for(riot_id):
     key = api_key()
     if not key:
@@ -87,6 +110,10 @@ def client_for(riot_id):
         v.strip() and v.strip() not in (".", "..") for v in riot_id.split("#")
     ):
         raise HTTPException(422, "게임 이름#태그 형식으로 입력하세요.")
+    if not key.isascii() or not key.isprintable() or any(c.isspace() for c in key):
+        raise HTTPException(
+            503, "Riot API 키에 공백이나 잘못된 문자가 있습니다. 키를 다시 입력하세요."
+        )
     return httpx2.Client(
         base_url="https://asia.api.riotgames.com",
         headers={"X-Riot-Token": key},
@@ -97,45 +124,56 @@ def client_for(riot_id):
 
 def account(client, riot_id):
     name, tag = (quote(v.strip(), safe="") for v in riot_id.split("#"))
-    return fetch(client, f"/riot/account/v1/accounts/by-riot-id/{name}/{tag}")["puuid"]
+    uid = fetch(client, f"/riot/account/v1/accounts/by-riot-id/{name}/{tag}")["puuid"]
+    if not isinstance(uid, str) or not uid.strip():
+        raise ValueError("invalid puuid")
+    return uid
 
 
 def player(info, puuid):
     for p in info["participants"]:
-        if p["puuid"] == puuid:
+        if p.get("puuid") == puuid:
             return p
     raise HTTPException(404, "선택한 경기에서 해당 플레이어를 찾지 못했습니다.")
 
 
 @router.post("/history")
-def history(body: Search):
+def history(body: Search, request: Request):
+    local = getattr(request.app.state, "local_playback", False) and is_local(request)
     if body.riot_id == EXAMPLE:
         return {
             "sample": True,
             "matches": SAMPLES if not body.start else [],
             "more": False,
         }
-    with client_for(body.riot_id) as client:
+    with riot_session(body.riot_id) as client:
         uid = account(client, body.riot_id)
         ids = fetch(
             client,
             f"/lol/match/v5/matches/by-puuid/{uid}/ids?start={body.start}&count=6&type=ranked",
         )
+        if not isinstance(ids, list) or not all(
+            isinstance(mid, str) and mid for mid in ids
+        ):
+            raise ValueError("invalid match list")
         rows = []
         for mid in ids[:5]:
             info = fetch(client, f"/lol/match/v5/matches/{mid}")["info"]
             p = player(info, uid)
+            version = str(info.get("gameVersion") or "")
             rows.append(
                 {
                     "id": mid,
-                    "champion": p["championName"],
-                    "win": p["win"],
-                    "duration": info["gameDuration"],
-                    "kda": [p["kills"], p["deaths"], p["assists"]],
+                    "game_version": version,
+                    "playback": playback_kind(mid, version) if local else "desktop",
+                    "champion": p.get("championName") or "챔피언 미확인",
+                    "win": p.get("win") if type(p.get("win")) is bool else None,
+                    "duration": info.get("gameDuration"),
+                    "kda": [counter(p, k) for k in ("kills", "deaths", "assists")],
                     "queue": {420: "솔로 랭크", 440: "자유 랭크"}.get(
-                        info["queueId"], "랭크"
+                        info.get("queueId"), "랭크"
                     ),
-                    "date": info["gameStartTimestamp"],
+                    "date": info.get("gameStartTimestamp") or info.get("gameCreation"),
                 }
             )
     return {"sample": False, "matches": rows, "more": len(ids) > 5 and body.start < 95}
@@ -144,7 +182,7 @@ def history(body: Search):
 def review_events(frames, pid):
     cards = []
     for frame in frames:
-        for event in frame.get("events", []):
+        for event in frame.get("events") or []:
             kind = event.get("type")
             if kind == "CHAMPION_KILL" and event.get("victimId") == pid:
                 label = "사망 직전 복기"
@@ -156,6 +194,8 @@ def review_events(frames, pid):
                 label = "오브젝트 처치 참여"
                 message = "처치 전 15초를 돌아보세요. 시야 확보와 아군 합류 중 어떤 준비가 먼저 끝났나요?"
             else:
+                continue
+            if type(event.get("timestamp")) is not int or event["timestamp"] < 0:
                 continue
             cards.append(
                 {
@@ -187,9 +227,10 @@ def review(mid: str, body: Search):
     else:
         if not mid.startswith("KR_") or not mid[3:].isascii() or not mid[3:].isdigit():
             raise HTTPException(422, "한국 서버 경기만 지원합니다.")
-        with client_for(body.riot_id) as client:
+        with riot_session(body.riot_id) as client:
             uid = account(client, body.riot_id)
             data = fetch(client, f"/lol/match/v5/matches/{mid}/timeline")["info"]
             pid = player(data, uid)["participantId"]
             frames = data["frames"]
+            return {"status": "partial", "coaching": review_events(frames, pid)}
     return {"status": "partial", "coaching": review_events(frames, pid)}

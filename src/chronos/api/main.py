@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict
 from sqlalchemy import select
 
 from chronos.api.history import router
+from chronos.api.video import router as video_router
 from chronos.collectors.fixture import load_fixture
 from chronos.paths import ROOT
 from chronos.pipeline.offline import AnalysisFailed, run_analysis
@@ -39,7 +40,9 @@ def create_app(url=None):
 
     app = FastAPI(title="Chronos Coach", lifespan=lifespan)
 
+    app.state.local_playback = True
     app.include_router(router)
+    app.include_router(video_router)
 
     @app.get("/", include_in_schema=False)
     def home():

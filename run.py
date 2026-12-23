@@ -132,7 +132,11 @@ def database_task(command, url=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", choices=MENU, nargs="?")
-    command = parser.parse_args().command
+    parser.add_argument("--riot", action="store_true", help="서버 시작 시 Riot 키 입력")
+    args = parser.parse_args()
+    command = args.command
+    if args.riot and command != "server":
+        parser.error("--riot는 server 명령에서만 사용할 수 있습니다.")
     if not command:
         print("\nChronos Coach | 개발 메뉴")
         options = {str(i): name for i, name in enumerate(MENU, 1)}
@@ -156,6 +160,13 @@ def main():
     if command == "server":
         from chronos.api.settings import settings
 
+        if args.riot:
+            from getpass import getpass
+
+            key = getpass("Riot API Key: ").strip()
+            if not key:
+                parser.error("Riot API 키가 비어 있습니다.")
+            os.environ.update(RIOT_API_KEY=key, RIOT_API_ENABLED="true")
         config = settings()
         return subprocess.call(
             [

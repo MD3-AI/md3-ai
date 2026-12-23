@@ -97,3 +97,47 @@ def test_ranked_search_and_review(monkeypatch):
         client.post("/history/KR_123/review", json={"riot_id": "wrong"}).status_code
         == 422
     )
+
+
+def test_sparse_match_and_invalid_responses(monkeypatch):
+    monkeypatch.setenv("RIOT_API_ENABLED", "true")
+    monkeypatch.setenv("RIOT_API_KEY", "fake-local-key")
+    player = {"puuid": "test-player", "deaths": 3, "assists": None}
+    info = {"participants": [{}, player], "gameCreation": 10000}
+
+    def mock(self, path):
+        if "by-riot-id" in path:
+            assert "%ED%95%9C" in path
+            data = {"puuid": "test-player"}
+        elif "by-puuid" in path:
+            data = ["KR_100"]
+        elif path.endswith("/timeline"):
+            data = {"info": {"participants": [player], "frames": [{}]}}
+        else:
+            data = {"info": info}
+        return httpx2.Response(
+            200, json=data, request=httpx2.Request("GET", "https://example.test")
+        )
+
+    monkeypatch.setattr(httpx2.Client, "get", mock)
+    client = TestClient(create_app())
+    body = {"riot_id": "한글예제#테스트"}
+    result = client.post("/history", json=body)
+    assert result.status_code == 200
+    row = result.json()["matches"][0]
+    assert row["kda"] == [0, 3, 0]
+    assert row["win"] is None and row["duration"] is None
+    assert row["date"] == 10000
+    assert row["champion"] == "챔피언 미확인"
+    for route in ("/history/KR_100/review", "/history"):
+        info.pop("participants", None)
+        error = client.post(route, json=body)
+        assert error.status_code == 502 and error.json()["detail"]
+        assert "test-player" not in error.text and "fake-local-key" not in error.text
+
+
+def test_key_with_invalid_characters_does_not_reach_client(monkeypatch):
+    monkeypatch.setenv("RIOT_API_ENABLED", "true")
+    monkeypatch.setenv("RIOT_API_KEY", "fake-잘못입력")
+    r = TestClient(create_app()).post("/history", json={"riot_id": "연습#예제"})
+    assert r.status_code == 503 and "fake-" not in r.text

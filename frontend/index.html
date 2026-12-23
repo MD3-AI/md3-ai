@@ -25,12 +25,61 @@ article p{color:#d3deed;margin:8px 0}.choice{padding-top:14px;margin-top:16px;bo
 .choice p{margin:5px 0}.empty{color:#9eafc3}.tag{margin-left:auto;color:#e9bf7e;font-size:13px}
 footer{margin-top:48px;border-top:1px solid #273341;padding:18px 0}
 [hidden]{display:none!important}@media(max-width:720px){.grid{grid-template-columns:1fr}main{padding:16px}.hero{margin:6vh auto 30px}form{gap:8px;padding-left:12px}form button{padding:10px 14px}strong{font-size:12px}#mode{font-size:11px}}
+
+.grid>section{min-width:0}
+#player{border:1px solid #344458;background:#131d29;border-radius:16px;overflow:hidden;margin-bottom:18px}
+#player video{display:block;width:100%;max-height:65vh;background:#05080c;aspect-ratio:16/9}
+#player .line{flex-wrap:wrap;justify-content:space-between;gap:8px;padding:14px 18px}
+#player p{font-size:14px;margin:0;padding:0 18px 14px;overflow-wrap:anywhere;color:#b7c9dc}
+#player button,.jump{font-size:14px;color:#76edda;background:#1b3c40;padding:8px 12px}
+#player input[type=number]{width:90px;padding:5px;border:1px solid #455975;border-radius:6px}
+#player label{color:#adbdcf;font-size:14px}
+#player .warning{color:#ffd58a}
+.jump{margin-top:8px}
+#player:focus-within{border-color:#568a92}
+#studio{margin:38px auto 26px}#studio h1{display:block;font-size:clamp(26px,4vw,40px)}
+#drop{display:block;text-align:center;padding:34px 12px;border:1px dashed #52988e;border-radius:18px;background:#122329;cursor:pointer}
+#drop:hover,#drop.over{background:#1d373b}#drop:focus-within{outline:2px solid #64e4cd}
+#studio .primary{background:#67e7cf;color:#102128;font-weight:bold}
+#studio .line{flex-wrap:wrap;margin:14px 0}#film{display:block;width:100%;max-height:65vh;background:#04080c}
+#strip{display:block;width:100%;touch-action:none;cursor:crosshair;border:1px solid #4f6276}
+#studio progress{accent-color:#64e4cd;width:100%}#filename{overflow-wrap:anywhere}
+#studio button:disabled{cursor:default}details{border-top:1px solid #273341;padding-top:20px}summary{cursor:pointer;color:#94dace}
+details .hero{margin:24px auto}#findings{max-height:430px;overflow:auto}
+#clips{max-height:230px;overflow:auto}#clips button{padding:10px 14px;margin-bottom:6px}
+#clips span{min-width:0;overflow-wrap:anywhere}#clips .note{flex-shrink:0}
+#library{margin:18px 0}#library h2{margin:0 auto 0 0}
 </style>
 <main>
 <header><strong><b>◷</b> CHRONOS COACH</strong><span id="mode">연결 확인 중</span></header>
+<section id="studio">
+<small>01 · 내 플레이 복기</small>
+<h1>경기 영상에서 위험했던 순간을 찾아보세요</h1>
+<p>본인 시점의 녹화 영상을 넣으면 체력 급락과 저체력 지속 구간을 찾습니다. 영상은 이 브라우저에서만 처리됩니다.</p>
+<div id="drop"><button class="primary" id="pick">경기 영상 선택</button><p class="note">여기에 파일을 끌어 놓아도 됩니다 · MP4 / WebM · 초록색 체력 바가 보이는 영상</p></div>
+<input id="upload" type="file" hidden accept="video/mp4,video/webm,.mp4,.webm">
+<section id="library">
+<div class="line"><h2>LoL 하이라이트</h2><button id="refresh">새로고침</button><button id="folderPick">다른 폴더 선택</button></div>
+<input hidden type="file" id="folder" webkitdirectory multiple>
+<p class="note" id="clipStatus" role="status"></p>
+<div id="clips"></div>
+</section>
+<section id="workspace" hidden>
+<div class="line"><b id="filename"></b><button id="remove">영상 닫기</button></div>
+<video id="film" controls playsinline></video>
+<h2>체력 바 위치 지정</h2>
+<p>영상에서 게임 화면이 보이는 순간에 멈추세요. 아래 확대 화면에서 내 체력 바의 왼쪽 끝부터 오른쪽 끝까지 드래그하세요. 빈 부분까지 포함하고 숫자를 피해 주세요.</p>
+<canvas id="strip" width="1000" height="160" aria-label="영상 하단 중앙의 체력 바 선택 영역"></canvas>
+<div class="line"><button class="primary" id="scan" disabled>전체 영상 분석</button><button id="cancel" hidden>분석 중지</button><span class="note" id="meter"></span></div>
+<progress id="progress" value="0" max="1" hidden></progress>
+</section>
+<p id="feedback" role="status"></p>
+<div id="findings"></div>
+</section>
+<details id="historyTab"><summary>Riot ID로 전적 검색하기</summary>
 <section class="hero">
 <div class="intro"><small>LEAGUE OF LEGENDS · KR</small><h1>그 순간, 어떤 선택이 가능했을까?</h1>
-<p>Riot ID로 전적을 검색하고 복기할 경기를 선택하세요.</p></div>
+<p>전적을 검색하고 재생 표시가 있는 경기를 클릭하세요.</p></div>
 <form><input id="name" placeholder="게임 이름#태그" aria-label="Riot ID" maxlength="64" required autocomplete="off"><button>전적 검색</button></form>
 <button id="example" type="button" disabled>예제 계정으로 체험하기 →</button>
 <div id="hint" class="note"></div>
@@ -38,8 +87,21 @@ footer{margin-top:48px;border-top:1px solid #273341;padding:18px 0}
 <p id="notice" role="status"></p>
 <div class="grid" id="results" hidden>
 <section><h2 id="user"></h2><div id="list"></div><button id="more" hidden>이전 경기 더 보기</button></section>
-<section id="panel" aria-live="polite"></section>
+<section>
+<section id="player" hidden aria-label="경기 영상">
+<div class="line"><strong>경기 영상 <span class="note" id="videoMatch"></span></strong><button id="choose" type="button">내 PC 영상 선택</button></div>
+<input hidden type="file" id="file" accept=".mp4,.webm,video/mp4,video/webm">
+<video id="movie" controls playsinline preload="metadata" hidden></video>
+<div id="tools" class="line" hidden>
+<label>영상 시차 (초) <input type="number" id="offset" step="0.1" value="0" title="영상 시각에서 경기 시각을 뺀 값"></label>
+<button type="button" id="resetVideo">선택 해제</button>
 </div>
+<p id="videoStatus" role="status"></p>
+</section>
+<section id="panel" aria-live="polite"></section>
+</section>
+</div>
+</details>
 <footer>종료 경기 전용 · 관측할 수 없는 정보는 판단에서 제외합니다. 코칭은 결과를 보장하지 않습니다.<br>
 Chronos Coach isn't endorsed by Riot Games and doesn't reflect the views or opinions of Riot Games or anyone officially involved in producing or managing League of Legends. League of Legends and Riot Games are trademarks or registered trademarks of Riot Games, Inc.</footer>
 </main>
@@ -51,18 +113,28 @@ function el(tag,text,cls=''){const n=document.createElement(tag);n.textContent=t
 function clock(sec){return Math.floor(sec/60)+':'+String(Math.floor(sec%60)).padStart(2,'0')}
 async function api(path,body){
  const r=await fetch(path,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{});
- const data=await r.json();
+ let data;
+ try{data=await r.json()}
+ catch{
+  throw Error('서버 응답을 읽지 못했습니다 (HTTP '+r.status+'). 서버 터미널에서 오류를 확인하세요.')
+ }
  if(!r.ok)throw Error(typeof data.detail==='string'?data.detail:'요청을 처리하지 못했습니다. 입력값과 서버 상태를 확인하세요.');
  return data
 }
 api('/history/config').then(c=>{
+ if(c.desktop){
+  $('example').hidden=true;
+  $('mode').textContent='KR · PC 실행기';
+  $('hint').textContent=c.enabled?'▶ 표시가 있는 경기를 누르면 이 PC에서 바로 열립니다.':'팀 전적 서버의 Riot API 설정을 확인하세요.';
+  return
+ }
  example=c.example;$('mode').textContent=c.enabled?'KR · 랭크 전적':'로컬 · 예제 모드';
  $('example').disabled=false;$('example').textContent=example+' 예제로 체험하기 →';
- $('hint').textContent=c.enabled?'최근 랭크 전적을 5개씩 조회합니다.':'실제 전적 연결 전입니다. 예제 계정으로 합성 경기 3개를 체험하세요.'
+ $('hint').textContent=c.enabled?'▶ 표시가 있는 경기를 누르면 전체 녹화본 또는 LoL 리플레이가 열립니다.':'실제 전적 연결 전입니다. 예제 계정으로 합성 경기 3개를 체험하세요.'
 }).catch(()=>{$('notice').textContent='서버 연결을 확인하세요.'});
-$('example').onclick=()=>{$('name').value=example;form.requestSubmit()};
+$('example').onclick=()=>{$('historyTab').open=true;$('name').value=example;form.requestSubmit()};
 form.onsubmit=e=>{
- e.preventDefault(); user=$('name').value.trim();start=0;current++;
+ e.preventDefault(); $('film').pause(); closeVideo(); user=$('name').value.trim();start=0;current++;
  $('results').hidden=true;$('list').replaceChildren();$('panel').replaceChildren(el('div','왼쪽 목록에서 경기를 선택하면 자동으로 복기가 시작됩니다.','empty'));
  load(++revision)
 };
@@ -79,20 +151,148 @@ async function load(token){
  for(const m of data.matches){
  const row=el('button','','row');row.setAttribute('aria-pressed','false');
  const desc=el('div',m.champion),stats=el('div',m.kda.join(' / '),'stats');
- desc.append(el('span',m.queue+' · '+clock(m.duration),'note'));
- stats.append(el('span',sample?'합성 기록':new Date(m.date).toLocaleDateString('ko-KR'),'note'));
- row.append(el('b',m.win?'승리':'패배',m.win?'':'loss'),desc,stats,el('span','›'));
+ desc.append(el('span',m.queue+' · '+(m.duration==null?'시간 미확인':clock(m.duration)),'note'));
+ stats.append(el('span',sample?'합성 기록':m.date?new Date(m.date).toLocaleDateString('ko-KR'):'날짜 미확인','note'));
+ row.append(el('b',m.win==null?'결과 미확인':m.win?'승리':'패배',m.win===false?'loss':''),desc,stats,el('span','›'));
+ if(m.playback)desc.append(el('span',playbackLabels[m.playback],['video','replay'].includes(m.playback)?'accent':'note'));
  row.onclick=()=>review(m,row);$('list').append(row)
  }
  start+=5;$('more').hidden=!data.more;$('notice').textContent=''
  }catch(e){if(token===revision)$('notice').textContent=e.message}
  finally{if(token===revision)$('more').disabled=false}
 }
+// 선택한 파일은 이 탭의 메모리에서만 사용한다.
+const localVideos=new Map(), offsets=new Map();
+const playbackLabels={
+ desktop:'PC 실행기 필요',
+ video:'▶ 전체 녹화 보기',replay:'▶ LoL에서 전체 리플레이 열기',
+ expired:'이전 패치 · 재생 불가',missing:'리플레이 다운로드 필요',
+ no_client:'LoL 설치 확인 필요',unverified:'리플레이 확인 필요'
+};
+const playbackMessages={
+ desktop:'전체 리플레이는 Chronos PC 실행기에서 전적을 검색해 열어주세요.',
+ expired:'현재 LoL 패치와 다른 경기라 리플레이를 열 수 없습니다.',
+ missing:'전체 녹화본이나 내려받은 리플레이가 없습니다. LoL 클라이언트의 대전 기록에서 이 경기의 리플레이를 다운로드한 뒤 다시 검색하세요.',
+ no_client:'이 PC에서 LoL 클라이언트를 찾지 못했습니다.',
+ unverified:'경기 패치 또는 LoL 설치 상태를 확인할 수 없습니다. 클라이언트에서 리플레이를 확인하세요.'
+};
+const movie=$('movie');
+let matchKey='', blobUrl='', videoRevision=0;
+function videoStatus(message,warning=false){
+ $('videoStatus').textContent=message;
+ $('videoStatus').classList.toggle('warning',warning)
+}
+function closeVideo(){
+ videoRevision++;
+ matchKey='';
+ movie.onloadedmetadata=movie.onerror=null;
+ movie.pause();movie.removeAttribute('src');movie.load();
+ if(blobUrl)URL.revokeObjectURL(blobUrl);
+ blobUrl='';
+ $('file').value='';
+ $('player').hidden=movie.hidden=$('tools').hidden=true
+}
+async function openVideo(id,match=null){
+ closeVideo();
+ const rev=videoRevision;
+ matchKey=id;
+ $('videoMatch').textContent=id;
+ $('player').hidden=false;
+ if(rev!==videoRevision)return;
+ const local=localVideos.get(id);
+ if(!local&&match?.playback==='replay'){
+  videoStatus('LoL에 전체 리플레이 실행을 요청하고 있습니다…');
+  try{
+   const r=await fetch('/history/'+encodeURIComponent(id)+'/open-replay?version='+encodeURIComponent(match.game_version),{method:'POST',headers:{'X-Chronos-Play':'replay'}});
+   if(rev!==videoRevision)return;
+   if(!r.ok)throw Error();
+   videoStatus('LoL에 전체 리플레이 실행을 요청했습니다. 창이 열리지 않으면 LoL 클라이언트의 대전 기록에서 재생하세요.')
+  }catch{
+   if(rev===videoRevision)videoStatus('리플레이를 열지 못했습니다. LoL 클라이언트에서 파일과 패치를 확인하세요.',true)
+  }
+  return
+ }
+ if(!local&&playbackMessages[match?.playback]){
+  videoStatus(playbackMessages[match.playback]);return
+ }
+ let source,delta=0;
+ if(local){
+  blobUrl=URL.createObjectURL(local);
+  source=blobUrl
+ }else{
+  if(!/^KR_[0-9]+$/.test(id)){
+   videoStatus('예제 경기입니다. MP4 또는 WebM 파일을 선택해 재생해 보세요.');
+   return
+  }
+  source='/history/'+encodeURIComponent(id)+'/video';
+  videoStatus('이 경기의 녹화본을 찾고 있습니다…');
+  try{
+   const r=await fetch(source,{method:'HEAD',cache:'no-store'});
+   if(rev!==videoRevision)return;
+   if(!r.ok){
+    videoStatus(playbackMessages[match?.playback]||playbackMessages.missing);
+    return
+   }
+   delta=Number(r.headers.get('X-Video-Offset-Ms'))/1000;
+  }catch{
+   if(rev===videoRevision)videoStatus('녹화본 조회 실패 · 내 PC에서 영상을 선택할 수 있습니다.',true);
+   return
+  }
+ }
+ $('offset').value=offsets.get(id)??delta;
+ movie.hidden=false;
+ videoStatus('영상 정보를 읽고 있습니다…');
+ movie.onloadedmetadata=()=>{
+  if(rev!==videoRevision)return;
+  $('tools').hidden=false;
+  $('resetVideo').hidden=!local;
+  videoStatus((local?local.name+' · 이 탭에서만 재생':'경기 ID로 연결한 녹화본')+' · 영상이 경기보다 30초 먼저 시작하면 시차에 30을 입력하세요.')
+ };
+ movie.onerror=()=>{
+  if(rev!==videoRevision)return;
+  $('tools').hidden=!local;
+  $('resetVideo').hidden=!local;
+  videoStatus('재생할 수 없는 영상입니다. H.264 MP4 또는 WebM 파일을 선택하세요.',true)
+ };
+ movie.muted=!local;
+ movie.src=source;
+ if(!local)movie.play().catch(()=>{if(rev===videoRevision&&!movie.error)videoStatus('재생 버튼을 눌러 영상을 시작하세요.')})
+}
+$('choose').onclick=()=>$('file').click();
+$('file').onchange=()=>{
+ const file=$('file').files[0];
+ if(!file||!matchKey)return;
+ if(!/\.(mp4|webm)$/i.test(file.name)||!file.size){
+  videoStatus('비어 있지 않은 MP4 또는 WebM 파일을 선택하세요. .rofl은 LoL에서 열어주세요.',true);
+  $('file').value='';return
+ }
+ localVideos.set(matchKey,file);offsets.delete(matchKey);
+ openVideo(matchKey)
+};
+$('offset').oninput=()=>{if(Number.isFinite($('offset').valueAsNumber))offsets.set(matchKey,$('offset').valueAsNumber)};
+$('resetVideo').onclick=()=>{localVideos.delete(matchKey);offsets.delete(matchKey);openVideo(matchKey)};
+async function playScene(ms){
+ if(movie.readyState<1||movie.error){
+  videoStatus('먼저 이 경기의 영상을 선택하고 재생 가능한지 확인하세요.',true);
+  $('choose').focus();return
+ }
+ const target=ms/1000+$('offset').valueAsNumber;
+ if(!Number.isFinite(target)||target<0||target>=movie.duration){
+  videoStatus('이 시점은 영상 범위 밖입니다. 시차와 경기 영상을 확인하세요.',true);
+  $('offset').focus();return
+ }
+ const rev=videoRevision;
+ movie.currentTime=target;
+ movie.scrollIntoView({block:'center',behavior:'smooth'});
+ videoStatus('경기 '+clock(ms/1000)+' → 영상 '+clock(target)+' · 일정한 재생 속도 기준');
+ try{await movie.play()}catch{if(rev===videoRevision)videoStatus('영상에서 재생 버튼을 눌러주세요.',true)}
+}
 async function review(match,row){
+ openVideo(match.id,match);
  const ticket=++current, panel=$('panel');
  document.querySelectorAll('.row').forEach(n=>n.setAttribute('aria-pressed',String(n===row)));
  panel.replaceChildren(el('div','경기를 분석하고 있습니다…','empty'));
- if(innerWidth<=720)panel.scrollIntoView({block:'start'});
+ if(innerWidth<=720)$('player').scrollIntoView({block:'start'});
  try{
  let data;
  if(sample&&match.id==='fixture_001'){
@@ -102,7 +302,7 @@ async function review(match,row){
  data=await api('/analyses/'+run.run_id)
  }else data=await api('/history/'+encodeURIComponent(match.id)+'/review',{riot_id:user});
  if(ticket!==current)return;
- panel.replaceChildren(el('h2',match.champion+' · 경기 복기'),el('p',match.id==='fixture_001'?'합성 관측값 기반 부분 분석 · 영상이 없는 장면은 판단을 보류합니다.':'타임라인 기반 부분 분석 · 영상이 없어 전투 판단은 보류합니다. 표시 시각은 사건 발생 시각입니다.','note'));
+ panel.replaceChildren(el('h2',match.champion+' · 경기 복기'),el('p',match.id==='fixture_001'?'합성 관측값 기반 부분 분석 · 영상이 없는 장면은 판단을 보류합니다.':'타임라인 기준 복기 · 표시 시각은 사건 발생 시각입니다. 선택한 영상은 재생 전용입니다.','note'));
  if(!data.coaching.length)panel.append(el('div','내 사망 또는 주요 몬스터 처치 참여 기록이 없습니다.','empty'));
  for(const card of [...data.coaching].sort((a,b)=>a.decision_ms-b.decision_ms)){
  const box=el('article',''),head=el('div','','line');
@@ -113,9 +313,195 @@ async function review(match,row){
  block.append(el('h3',a.title),el('p','조건 · '+a.conditions.join(' / ')),el('p','기대 효과 · '+a.benefit),el('p','감수할 점 · '+a.tradeoffs.join(' / ')),el('div','근거 '+a.evidence_ids.join(', ')+' · 신뢰도 '+({medium:'보통',low:'낮음',high:'높음',unknown:'미확인'}[a.confidence]),'note'));
  box.append(block)
  }
+ if(match.playback==='replay'&&!localVideos.has(match.id)){box.append(el('p','LoL 리플레이에서 위 시각으로 이동하세요.','note'));panel.append(box);continue}
+ const jump=el('button','▶  '+clock(card.decision_ms/1000)+' 영상 보기','jump');
+ jump.type='button';
+ jump.onclick=()=>playScene(card.decision_ms);
+ box.append(jump);
  panel.append(box)
  }
  }catch(e){if(ticket===current)panel.replaceChildren(el('div',e.message,'empty'))}
 }
+// 본인 시점 HUD의 고정된 한 줄만 브라우저에서 측정한다.
+const film=$('film'), strip=$('strip'), ctx=strip.getContext('2d');
+const line=document.createElement('canvas');line.width=200;line.height=3;
+const pixels=line.getContext('2d',{willReadFrequently:true});
+let sourceURL='', bar=null, anchor=null, job=null;
+const tell=text=>$('feedback').textContent=text;
+function hp(video,area){
+ const w=video.videoWidth,h=video.videoHeight;
+ pixels.drawImage(video,area.x*w,area.y*h-1,area.width*w,3,0,0,200,3);
+ const data=pixels.getImageData(0,0,200,3).data;
+ let last=0,count=0;
+ for(let x=0;x<200;x++){
+  let votes=0;
+  for(let y=0;y<3;y++){
+   const i=4*(200*y+x),r=data[i],g=data[i+1],b=data[i+2];
+   if(g>65&&g>r*1.18&&g>b*1.22)votes++
+  }
+  if(votes>=2){
+   if(x-last>14)break;
+   last=x+1;count++
+  }
+ }
+ return count>=6&&count>=last*.62?Math.round(last/2):null
+}
+function preview(){
+ if(film.readyState<2)return;
+ const w=film.videoWidth,h=film.videoHeight;
+ ctx.drawImage(film,w*.25,h*.84,w*.5,h*.16,0,0,1000,160);
+ if(bar){
+  ctx.strokeStyle='#ffd58a';ctx.lineWidth=2;
+  ctx.strokeRect((bar.x-.25)*2000,(bar.y-.84)*1000-5,bar.width*2000,10);
+  const value=hp(film,bar);
+  $('meter').textContent=value===null?'초록색이 안 보입니다. 위치를 다시 지정하세요.':'현재 추정 체력 '+value+'% · 다르면 다시 드래그하세요.';
+  $('scan').disabled=!!job||value===null
+ }
+}
+film.onloadeddata=film.onseeked=film.onpause=preview;
+film.onplay=()=>movie.pause();
+movie.onplay=()=>film.pause();
+function point(e){
+ const rect=strip.getBoundingClientRect();
+ return {x:.25+.5*Math.max(0,Math.min(1,(e.clientX-rect.left)/rect.width)),y:.84+.16*(e.clientY-rect.top)/rect.height}
+}
+strip.onpointerdown=e=>{
+ if(job||film.readyState<2)return;
+ film.pause();anchor=point(e);strip.setPointerCapture(e.pointerId)
+};
+strip.onpointercancel=()=>anchor=null;
+strip.onpointerup=e=>{
+ if(!anchor)return;
+ const a=anchor,b=point(e);anchor=null;
+ if(Math.abs(a.x-b.x)<.035){tell('체력 바 전체 너비를 드래그하세요.');return}
+ bar={x:Math.min(a.x,b.x),y:a.y,width:Math.abs(a.x-b.x)};
+ $('findings').replaceChildren();$('progress').hidden=true;tell('');preview()
+};
+function clearFilm(){
+ for(const row of $('clips').children)row.setAttribute('aria-pressed','false');
+ job?.abort();bar=anchor=null;
+ film.removeAttribute('src');film.load();
+ if(sourceURL.startsWith('blob:'))URL.revokeObjectURL(sourceURL);
+ sourceURL='';ctx.clearRect(0,0,1000,160);
+ $('workspace').hidden=$('progress').hidden=$('scan').disabled=true;
+ $('drop').hidden=false;$('meter').textContent='';$('findings').replaceChildren();tell('')
+}
+function selectFilm(file,url=null){
+ if(!file)return;
+ clearFilm();
+ if(!file.size||!/[.](mp4|webm)$/i.test(file.name)){tell('MP4 또는 WebM 녹화본을 선택하세요.');return}
+ movie.pause();$('filename').textContent=file.name;
+ $('drop').hidden=true;$('workspace').hidden=false;
+ sourceURL=url||URL.createObjectURL(file);film.src=sourceURL
+}
+film.onerror=()=>{if(sourceURL){clearFilm();tell('이 브라우저에서 읽을 수 없습니다. H.264 MP4 또는 WebM을 사용하세요.')}};
+let libraryVersion=0;
+function showClips(items,label){
+ const list=$('clips');list.replaceChildren();
+ $('clipStatus').textContent=label+' · '+(items.length?items.length+'개 · 최신순':'저장된 MP4 또는 WebM이 없습니다.');
+ for(const item of items){
+  const button=el('button','','row');
+  button.append(el('span','▶ '+item.name),el('span',new Date(item.modified).toLocaleDateString('ko-KR')+' · '+(item.size/1048576).toFixed(1)+' MB','note'));
+  button.onclick=()=>{
+   selectFilm(item.file||item,item.file?null:'/highlights/'+encodeURIComponent(item.name));
+   for(const row of list.children)row.setAttribute('aria-pressed',String(row===button));
+   film.scrollIntoView({block:'center'});
+   const selected=sourceURL;
+   film.play().catch(()=>{if(selected===sourceURL)tell('영상의 재생 버튼을 눌러주세요.')})
+  };
+  list.append(button)
+ }
+}
+async function refreshClips(){
+ const version=++libraryVersion;
+ $('clipStatus').textContent='기본 하이라이트 폴더를 확인하는 중입니다…';
+ try{
+  const items=await api('/highlights');
+  if(version===libraryVersion)showClips(items,'문서 / League of Legends / Highlights')
+ }catch{
+  if(version===libraryVersion)$('clipStatus').textContent='자동 연결을 사용할 수 없습니다. 다른 폴더 선택에서 문서 → League of Legends → Highlights를 선택하세요.'
+ }
+}
+$('refresh').onclick=refreshClips;
+$('folderPick').onclick=()=>$('folder').click();
+$('folder').onchange=e=>{
+ const files=Array.from(e.target.files);if(!files.length)return;
+ libraryVersion++;
+ showClips(files.filter(f=>f.size&&/[.](mp4|webm)$/i.test(f.name)).map(file=>({file,name:file.name,size:file.size,modified:file.lastModified})).sort((a,b)=>b.modified-a.modified),'선택한 폴더');
+ e.target.value=''
+};
+refreshClips();
+$('remove').onclick=clearFilm;
+$('drop').onclick=()=>$('upload').click();
+$('upload').onchange=e=>{selectFilm(e.target.files[0]);e.target.value=''};
+$('drop').ondragover=e=>{e.preventDefault();$('drop').classList.add('over')};
+$('drop').ondragleave=()=>$('drop').classList.remove('over');
+$('drop').ondrop=e=>{e.preventDefault();$('drop').classList.remove('over');selectFilm(e.dataTransfer.files[0])};
+function seek(video,t,signal){
+ return new Promise((resolve,reject)=>{
+  const finish=ok=>{
+   clearTimeout(timer);video.onseeked=video.onerror=null;signal.onabort=null;
+   if(ok)resolve();else reject(Error())
+  };
+  const timer=setTimeout(()=>finish(false),12000);
+  signal.onabort=video.onerror=()=>finish(false);
+  video.onseeked=()=>finish(true);video.currentTime=t
+ })
+}
+function detect(samples){
+ const events=[];let recent=[],low=null,lastDrop=-Infinity;
+ for(const [t,value] of samples){
+  if(value===null){recent=[];low=null;continue}
+  recent=recent.filter(([s])=>t-s<=4);
+  const peak=recent.reduce((best,v)=>v[1]>best[1]?v:best,[t,value]);
+  if(peak[1]-value>=35&&t-lastDrop>=8){
+   events.push([peak[0],t,'체력 급락',peak[1]+'% → '+value+'%','피해를 받기 직전 적의 위치와 아군의 합류 거리를 확인하세요. 한 걸음 물러나도 같은 목표를 지킬 수 있었나요?']);
+   lastDrop=t
+  }
+  recent.push([t,value]);
+  if(value>30)low=null;
+  else{
+   low??={start:t,index:-1};
+   if(t-low.start>=10){
+    if(low.index<0)low.index=events.push([low.start,t,'저체력 지속','체력 30% 이하','귀환이나 회복을 미룬 이유가 있었나요? 안전한 위치에서 기다릴 수 있었는지 확인하세요.'])-1;
+    events[low.index][1]=t
+   }
+  }
+ }
+ return events.sort((a,b)=>a[0]-b[0])
+}
+function report(samples){
+ const valid=samples.filter(v=>v[1]!==null).length, events=detect(samples);
+ tell('측정 가능 '+valid+' / '+samples.length+'개 시점 · '+(valid<2?'체력 바 위치를 다시 지정하세요.':events.length?'복기 후보 '+events.length+'건':'측정된 구간에서 기준에 해당하는 장면이 없습니다.'));
+ $('findings').append(el('p','2초 간격의 화면 추정치입니다. 4초 안에 35%p 이상 감소하거나 30% 이하가 10초 이상 이어진 구간을 표시합니다. 화면 전환과 가림으로 오차가 생길 수 있으며 실수 여부는 직접 확인하세요.','note'));
+ for(const [start,end,title,value,question] of events){
+  const card=el('article',''),jump=el('button','▶  '+clock(Math.max(0,start-5))+'부터 보기','jump');
+  jump.onclick=()=>{film.currentTime=Math.max(0,start-5);film.scrollIntoView({block:'center'});film.play().catch(()=>tell('재생 버튼을 눌러 주세요.'))};
+  card.append(el('time',clock(start)+' – '+clock(end)),el('h3',title+' · '+value),el('p',question),jump);
+  $('findings').append(card)
+ }
+}
+$('cancel').onclick=()=>job?.abort();
+$('scan').onclick=async()=>{
+ if(job||!bar||!Number.isFinite(film.duration)||film.duration<=0)return;
+ film.pause();job=new AbortController();
+ const video=document.createElement('video'), samples=[], duration=film.duration;
+ video.muted=true;video.preload='auto';video.src=sourceURL;
+ $('scan').disabled=true;$('cancel').hidden=$('progress').hidden=false;
+ $('progress').value=0;$('findings').replaceChildren();tell('체력 변화를 확인하고 있습니다…');
+ try{
+  for(let t=0;t<duration;t+=2){
+   await seek(video,t+Math.min(.01,(duration-t)/2),job.signal);
+   if(job.signal.aborted)return;
+   samples.push([t,hp(video,bar)]);
+   $('progress').value=Math.min(1,(t+2)/duration)
+  }
+  report(samples)
+ }catch{
+  if(sourceURL)tell(job.signal.aborted?'분석을 중지했습니다.':'영상 탐색에 실패했습니다. 다른 형식으로 저장한 뒤 다시 시도하세요.')
+ }finally{
+  video.removeAttribute('src');video.load();job=null;$('cancel').hidden=true;preview()
+ }
+};
 </script>
 </html>
