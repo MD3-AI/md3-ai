@@ -279,6 +279,27 @@ def test_ffmpeg_capture_stops_gracefully_or_kills(tmp_path, hang):
     assert any("강제 종료" in w for w in cap.warnings) is hang
 
 
+def test_ffmpeg_capture_stop_reports_frame_stats(tmp_path):
+    """FFmpeg 가 로그에 남긴 마지막 진행 줄을 읽어 stats 로 돌려준다."""
+
+    def popen(cmd, log):
+        log.write(b"frame=  90 fps=30 time=00:00:03.00 dup=9 speed=1x\r")
+        return FakeProc()
+
+    cap = FfmpegCapture(
+        CaptureConfig(), tmp_path / "v.mp4", tmp_path / "f.log", FakeClock(),
+        ffmpeg="ffmpeg", popen=popen,
+    )  # fmt: skip
+    cap.start()
+    info = cap.stop(timeout_s=0.1)
+    assert info["stats"] == {
+        "frames": 90,
+        "duplicated": 9,
+        "dropped": 0,
+        "duration_ms": 3000,
+    }
+
+
 # ------------------------------------------------------------ 코어 전체
 
 
@@ -399,8 +420,52 @@ def test_pick_encoder_prefers_fastest_working(monkeypatch):
     assert fc.pick_encoder("ffmpeg") is None
 
 
-def test_qsv_command_converts_to_nv12():
+def test_qsv_command_zero_copy_and_constant_fps():
     from chronos.recording.ffmpeg_capture import CaptureConfig, build_command
 
-    cmd = build_command("ffmpeg", CaptureConfig(encoder="h264_qsv"), Path("v.mp4"))
-    assert "hwdownload,format=bgra,format=nv12" in cmd
+    cmd = build_command(
+        "ffmpeg", CaptureConfig(encoder="h264_qsv", fps=30), Path("v.mp4")
+    )
+    assert "hwmap=derive_device=qsv,format=qsv" in cmd  # GPU 안에서 넘김 (복사 없음)
+    assert "-stats" in cmd  # 끝난 뒤 프레임 통계를 읽기 위해
+    i = cmd.index("-fps_mode")
+    assert cmd[i : i + 4] == ["-fps_mode", "cfr", "-r", "30"]  # 초반에도 일정한 fps
+
+
+def test_parse_ffmpeg_stats_reads_last_progress_line():
+    from chronos.recording.ffmpeg_capture import parse_ffmpeg_stats
+
+    log = (
+        "frame=  100 fps= 30 q=26.0 size=1kB time=00:00:03.33 bitrate=N/A speed=1x\r"
+        "[vost#0:0/h264_qsv @ 0] Non-monotonic DTS; changing to 5.\n"
+        "frame=16500 fps= 30 q=26.0 Lsize=238kB time=00:09:10.00 bitrate=3457k "
+        "dup=1536 drop=4 speed=0.99x elapsed=0:09:10\r\n"
+    )
+    assert parse_ffmpeg_stats(log) == {
+        "frames": 16500,
+        "duplicated": 1536,
+        "dropped": 4,
+        "duration_ms": 550000,
+    }
+    # dup/drop 이 0 이면 FFmpeg 는 안 찍는다
+    assert (
+        parse_ffmpeg_stats("frame= 30 fps=30 time=00:00:01.00 speed=1x")["duplicated"]
+        == 0
+    )
+    assert parse_ffmpeg_stats("no progress here") == {}
+
+
+def test_video_stats_effective_fps():
+    from chronos.recording.core import video_stats
+
+    out = video_stats(
+        {"frames": 300, "duplicated": 30, "dropped": 1, "duration_ms": 10000}
+    )
+    assert out == {
+        "frames": 300,
+        "duplicated_frames": 30,
+        "dropped_frames": 1,
+        "duration_ms": 10000,
+        "effective_fps": 27.0,
+    }
+    assert video_stats({}) == {}

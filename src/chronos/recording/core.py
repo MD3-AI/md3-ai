@@ -43,6 +43,23 @@ from chronos.recording.session_format import (
 RECORDER_VERSION = "0.1.0-prototype"
 
 
+def video_stats(stats: dict[str, int]) -> dict[str, Any]:
+    """FFmpeg 통계 → session.json video 칸. 통계가 있으면 길이도 FFmpeg 값으로 바꾼다."""
+    if "frames" not in stats:
+        return {}
+    out: dict[str, Any] = {
+        "frames": stats["frames"],
+        "duplicated_frames": stats.get("duplicated", 0),
+        "dropped_frames": stats.get("dropped", 0),
+    }
+    dur = stats.get("duration_ms")
+    if dur:
+        out["duration_ms"] = dur
+        fresh = max(0, stats["frames"] - out["duplicated_frames"])
+        out["effective_fps"] = round(fresh / (dur / 1000), 2)
+    return out
+
+
 class MonotonicClock:
     """세션 시작 = 0 인 밀리초 시계. 벽시계(시스템 시각)가 바뀌어도 영향 없음."""
 
@@ -369,7 +386,8 @@ class RecordingCore:
         start = (self.capture.started_t_ms if self.capture else None) or 0
         if video.is_file() and not info.get("killed"):
             extra["sha256"] = sha256_file(video)
-            extra["duration_ms"] = max(0, end_t - start)  # 추정 (ffprobe 확인은 후속)
+            extra["duration_ms"] = max(0, end_t - start)  # 추정: 프로세스 시작~종료
+            extra.update(video_stats(info.get("stats") or {}))
             status = "aborted" if aborted else "completed"
         else:
             self.warnings.append("영상 파일 없음 또는 강제 종료")

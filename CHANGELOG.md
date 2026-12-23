@@ -4,6 +4,14 @@
 
 ## 2026-12-23
 
+### ODK2 · 녹화 실제 fps 자동 기록, 일정한 fps, Intel 복사 없는 경로
+
+- **변경 내용** — `ffmpeg_capture.py`: 출력에 `-fps_mode cfr -r <fps>`를 넣어 일정한 fps 로 저장한다(새 화면이 늦으면 직전 프레임 복사). `-stats` 로그 마지막 줄에서 프레임·채운(dup)·버린(drop) 수와 길이를 읽는 `parse_ffmpeg_stats()`를 추가했다. Intel(qsv)은 `hwdownload`(GPU→CPU→GPU 복사) 대신 `hwmap=derive_device=qsv`로 GPU 안에서 넘긴다. `core.py`: 종료 시 `video.frames`·`duplicated_frames`·`dropped_frames`·`effective_fps`를 `session.json`에 채우고 길이도 FFmpeg 값으로 바꾼다. 형식 `VideoInfo`에 선택 칸 3개(`frames`·`duplicated_frames`·`effective_fps`)를 추가하고 형식 문서에 규칙을 적었다. 웹 관제 세션 자세히에 실제 fps·채운 프레임·버린 프레임을 표시한다.
+- **이유** — 첫 실기 녹화(내장 그래픽, qsv 30fps, 9분)가 평균 27.2fps(약 10% 손실, 첫 1분 15.5fps)였는데 `session.json`에는 30fps 로만 남아 품질을 알 수 없었다. 초반(로딩 화면) fps 저하와 내장 그래픽 부담도 줄이기 위해서다.
+- **검증** — `chronos312`에서 `python -m pytest tests -q` 142개 통과(새 4개·고친 1개: 명령, 로그 해석, 실제 fps 계산, 종료 시 통계). 내장 그래픽 PC 바탕화면(게임 없이) 6초 비교: 복사 방식 60fps 채움 39장 → 복사 없는 방식 14장, 버림 0. 새 명령 그대로(출력만 null) 5초: 30fps 채움 6/150, 60fps 채움 21/300(실제 약 56fps). **게임 중 60fps 는 미시험.**
+- **팀원 확인** — 녹화 형식(rec-0.1)에 선택 칸만 추가했다(기존 세션도 그대로 통과). `schemas/`·B 담당 영역 변경 없음.
+- **다음 작업** — ODK2: 이 PC 에서 60fps 로 한 판 녹화해 실제 fps 확인, 게임 내 fps 표시와 비교.
+
 ### ODK2 · 녹화 관제: 실제 모드에 데모 버튼이 보이던 문제 수정
 
 - **변경 내용** — `recording/web/static/index.html`에 `[hidden]{display:none !important}` 한 줄을 추가했다. 버튼 모양 설정(`.btn`의 `display`)이 숨김 속성을 덮어써서 실제 모드에도 "가짜 게임 다시 시작" 버튼이 보였다. 같은 문제를 막는 테스트를 추가했다. ljs3837 요청대로 `test_recording_core.py`의 `read_text()` 두 곳에 `encoding="utf-8"`을 지정했다(Windows 기본 cp949 에서 실패).

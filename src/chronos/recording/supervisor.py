@@ -192,6 +192,11 @@ class SessionDetail:
     warnings: list[str]
     problems: list[str]
     size_bytes: int
+    # 실제 프레임 통계 (FFmpeg 로그에서, 없으면 None = 미측정)
+    effective_fps: float | None = None
+    frames: int | None = None
+    duplicated_frames: int | None = None
+    dropped_frames: int | None = None
 
 
 def _count_lines(path: Path) -> int:
@@ -224,6 +229,10 @@ def session_detail(session_dir: Path, artifact_root: Path) -> SessionDetail:
         warnings=list(data.get("warnings") or []),
         problems=check_session_dir(session_dir, artifact_root),
         size_bytes=sum(f.stat().st_size for f in session_dir.iterdir() if f.is_file()),
+        effective_fps=video.get("effective_fps"),
+        frames=video.get("frames"),
+        duplicated_frames=video.get("duplicated_frames"),
+        dropped_frames=video.get("dropped_frames"),
     )
 
 

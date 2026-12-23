@@ -13,6 +13,7 @@ FFmpeg 위치는 환경변수 `CHRONOS_FFMPEG` 또는 PATH 에서 찾는다 (개
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 from collections.abc import Callable
@@ -99,14 +100,16 @@ def build_command(ffmpeg: str, cfg: CaptureConfig, out_path: Path) -> list[str]:
     if cfg.region is not None:
         x, y, w, h = cfg.region
         opts += [f"offset_x={x}", f"offset_y={y}", f"video_size={w}x{h}"]
-    cmd = [ffmpeg, "-hide_banner", "-loglevel", "warning", "-y"]
+    # -stats: 끝난 뒤 로그에서 실제 프레임 수·채운(dup)·버린(drop) 수를 읽기 위해 남긴다
+    cmd = [ffmpeg, "-hide_banner", "-loglevel", "warning", "-stats", "-y"]
     cmd += ["-f", "lavfi", "-i", "ddagrab=" + ":".join(opts)]
     if cfg.encoder == "h264_nvenc":
         # ddagrab 은 GPU 메모리 프레임을 주고 nvenc 는 그대로 받을 수 있다
         cmd += ["-c:v", "h264_nvenc", "-preset", "p4", "-cq", str(cfg.quality)]
     elif cfg.encoder == "h264_qsv":
-        # qsv 는 bgra 를 못 받는 경우가 있어 nv12 로 바꿔 넘긴다
-        cmd += ["-vf", "hwdownload,format=bgra,format=nv12", "-c:v", "h264_qsv"]
+        # 프레임을 GPU 안에서 그대로 넘긴다 (CPU 로 내려받았다 올리는 복사 없음).
+        # 내장 그래픽 PC 실측: 복사 방식보다 채운 프레임이 절반 이하
+        cmd += ["-vf", "hwmap=derive_device=qsv,format=qsv", "-c:v", "h264_qsv"]
         cmd += ["-global_quality", str(cfg.quality)]
     elif cfg.encoder == "libx264":
         # CPU 인코딩: GPU 프레임을 내려받아야 한다 (부하 큼)
@@ -114,8 +117,45 @@ def build_command(ffmpeg: str, cfg: CaptureConfig, out_path: Path) -> list[str]:
         cmd += ["-c:v", "libx264", "-preset", "veryfast", "-crf", str(cfg.quality)]
     else:
         raise ValueError(f"unsupported encoder: {cfg.encoder}")
+    # 일정한 프레임 간격(CFR): 화면이 안 바뀌거나(로딩 화면) 캡처가 늦으면 직전 프레임을 복사해 채운다.
+    # 그래서 초반에도 fps 가 떨어지지 않고, 채운 수는 로그의 dup 으로 남는다.
+    cmd += ["-fps_mode", "cfr", "-r", str(cfg.fps)]
     cmd += ["-an", "-movflags", "+faststart", str(out_path)]
     return cmd
+
+
+_STAT_RE = {
+    "frames": re.compile(r"frame=\s*(\d+)"),
+    "duplicated": re.compile(r"dup=\s*(\d+)"),
+    "dropped": re.compile(r"drop=\s*(\d+)"),
+    "time": re.compile(r"time=\s*(\d+):(\d+):(\d+(?:\.\d+)?)"),
+}
+
+
+def parse_ffmpeg_stats(log_text: str) -> dict[str, int]:
+    """FFmpeg -stats 로그의 마지막 진행 줄에서 프레임 통계를 읽는다.
+
+    돌려주는 값: frames(파일에 쓴 프레임), duplicated(복사해 채운 프레임),
+    dropped(버린 프레임), duration_ms(영상 길이). 진행 줄이 없으면 빈 dict.
+    dup/drop 은 0 이면 FFmpeg 가 안 찍으므로 0 으로 둔다.
+    """
+    lines = [ln for ln in re.split(r"[\r\n]+", log_text) if "frame=" in ln]
+    if not lines:
+        return {}
+    last = lines[-1]
+    out: dict[str, int] = {}
+    m = _STAT_RE["frames"].search(last)
+    if m is None:
+        return {}
+    out["frames"] = int(m.group(1))
+    for key in ("duplicated", "dropped"):
+        m = _STAT_RE[key].search(last)
+        out[key] = int(m.group(1)) if m else 0
+    m = _STAT_RE["time"].search(last)
+    if m:
+        h, mi, sec = int(m.group(1)), int(m.group(2)), float(m.group(3))
+        out["duration_ms"] = round((h * 3600 + mi * 60 + sec) * 1000)
+    return out
 
 
 class Process(Protocol):
@@ -187,4 +227,13 @@ class FfmpegCapture:
                 self._log.close()
         if info["exit_code"] not in (0, None):
             self.warnings.append(f"FFmpeg 종료 코드 {info['exit_code']} (로그 확인)")
+        try:
+            text = self.log_path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            text = ""
+        stats = parse_ffmpeg_stats(text)
+        if stats:
+            info["stats"] = stats
+        else:
+            self.warnings.append("FFmpeg 프레임 통계를 읽지 못함 (실제 fps 미기록)")
         return info
