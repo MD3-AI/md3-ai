@@ -26,6 +26,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import IO, Any, Protocol
 
+from chronos.recording.ffmpeg_capture import START_DELAY_WARNING
 from chronos.recording.inputs import InputPoller, InputSource
 from chronos.recording.live_client import LiveClientPoller
 from chronos.recording.session_format import (
@@ -418,6 +419,11 @@ class RecordingCore:
             "video_delay_source": delay_source,
         }
         self.warnings.extend(tl.warnings() + delay_warnings(delay, hud))
+        if delay is not None and self.capture is not None:
+            # 지연을 쟀으니 '미측정' 경고는 필요 없다
+            self.capture.warnings = [
+                w for w in self.capture.warnings if w != START_DELAY_WARNING
+            ]
         session = self._write_session(self._session_dict(status, **extra))
         # 끝난 뒤 관제 화면에 남겨 둘 마지막 숫자 (새로 기록하지 않고 녹화 중 값을 멈춰 둔다)
         self.final_stats = {

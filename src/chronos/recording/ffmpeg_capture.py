@@ -56,6 +56,12 @@ class CaptureConfig:
 ENCODER_PREFERENCE = ("h264_nvenc", "libx264", "h264_qsv")
 
 
+START_DELAY_WARNING = (
+    "영상 시작 지연 미측정: video_start_t_ms 는 FFmpeg 를 켠 시각이라 "
+    "영상 0초와 0.5~7초 어긋날 수 있음"
+)
+
+
 def find_ffmpeg() -> str | None:
     """FFmpeg 찾기: 환경변수 → PATH → winget 설치 위치 (사용자 폴더 기준, 개인 경로 고정 없음).
 
@@ -333,9 +339,8 @@ class FfmpegCapture:
                     build_command(exe, self.cfg, self.out_path), self._log
                 )
                 self.started_t_ms = self.clock_ms()
-        self.warnings.append(
-            "video_start_t_ms = FFmpeg 프로세스 시작 시각 (R3 실측 전)"
-        )
+        # 영상 0초는 이보다 늦다. 종료 때 화면 게임 시계로 재면 core 가 이 경고를 지운다.
+        self.warnings.append(START_DELAY_WARNING)
 
     def alive(self) -> bool:
         return self._proc is not None and self._proc.poll() is None

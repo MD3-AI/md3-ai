@@ -588,3 +588,39 @@ def test_bench_uses_recorder_settings_and_counts_stalls():
     assert bench.longest_gap_ms([0.0, 0.1, 0.5], 0.6) == 400
     assert bench.longest_gap_ms([0.0, 0.1], 2.1) == 2000
     assert bench.longest_gap_ms([], 5) is None
+
+
+@pytest.mark.parametrize("measured", [True, False])
+def test_core_drops_start_delay_warning_only_when_measured(
+    tmp_path, monkeypatch, measured
+):
+    import chronos.recording.core as core_mod
+    from chronos.recording.ffmpeg_capture import START_DELAY_WARNING
+
+    class WarnCapture(FakeCapture):
+        def start(self):
+            super().start()
+            self.warnings.append(START_DELAY_WARNING)
+
+    result = (
+        (450.0, "hud_clock", {"note": "ok", "checks": []})
+        if measured
+        else (None, None, {"note": "게임이 1분보다 짧음", "checks": []})
+    )
+    monkeypatch.setattr(core_mod, "measure_delay", lambda *a: result)
+    clock = FakeClock()
+    core = RecordingCore(
+        artifact_root=tmp_path,
+        config=RecorderConfig(inputs_enabled=False, game_events_enabled=False),
+        capture_factory=WarnCapture,
+        clock=clock,
+        session_id="rec_test_delay",
+        utc_now=lambda: "2000-01-01T00:00:00Z",
+    )
+    core.start(threaded=False)
+    clock.t = 5000
+    session = core.stop()
+    assert (START_DELAY_WARNING in session.warnings) is not measured
+    assert session.sync.video_delay_ms == (450.0 if measured else None)
+    if not measured:
+        assert any("1분보다 짧음" in w for w in session.warnings)

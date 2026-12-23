@@ -87,6 +87,7 @@ def _write_session(d, *, game_lines, clock_lines):
         "game_events": {"enabled": True, "relative_path": f"{rel}/game_events.jsonl"},
         "sync": {"relative_path": f"{rel}/clock.jsonl", "status": "unaligned"},
     }
+    session["warnings"] = ["영상 시작 지연 미측정: 예시"]
     (d / "session.json").write_text(json.dumps(session), encoding="utf-8")
 
 
@@ -115,6 +116,9 @@ def test_backfill_old_session_uses_game_time_lines(tmp_path, capsys):
     assert sync["video_delay_ms"] == 700.0 and sync["video_delay_source"] == "manual"
     assert sync["game_time_offset_ms"] == -300.0
     assert SessionTimeline.load(d).video_ms(5000) == 5300
+    # 지연을 정했으니 '시작 시각 미측정' 경고는 남지 않는다
+    assert not any("미측정" in w for w in json.loads(
+        (d / "session.json").read_text(encoding="utf-8"))["warnings"])  # fmt: skip
 
 
 def test_falls_back_to_clock_lines(tmp_path):

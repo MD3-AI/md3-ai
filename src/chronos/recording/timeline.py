@@ -289,7 +289,11 @@ def apply_to_session(
     if write:
         data["sync"] = {**data["sync"], **fields}
         warns = [
-            w for w in data.get("warnings", []) if not w.startswith("시간 맞추기:")
+            w
+            for w in data.get("warnings", [])
+            if not w.startswith("시간 맞추기:")
+            # 지연을 쟀으면 '시작 시각 미측정' 경고(예전·지금 문구)는 지운다
+            and not (delay is not None and _is_start_delay_warning(w))
         ]
         data["warnings"] = warns + tl.warnings() + delay_warnings(delay, hud)
         checked = RecordingSession.from_dict(data)  # 형식 검사 후 저장
@@ -307,6 +311,12 @@ def apply_to_session(
         **fields,
         **({"hud_clock": hud} if hud is not None else {}),
     }
+
+
+def _is_start_delay_warning(w: str) -> bool:
+    return w.startswith(
+        ("영상 시작 지연 미측정", "video_start_t_ms = FFmpeg 프로세스 시작 시각")
+    )
 
 
 def measure_delay(
