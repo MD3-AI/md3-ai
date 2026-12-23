@@ -110,6 +110,16 @@ API와 `demo`는 `logs/analysis-YYYY-MM-DD.log`에 UTC 날짜 기준으로 실�
 
 `demo` 또는 API로 새 분석을 실행하면 `GET /analyses/{run_id}` 응답의 `coaching` 배열에서 장면별 카드를 조회할 수 있다. 기존 분석 이력에는 이 필드가 없다. 시간은 경기 기준이며 영상 정지·합성은 후속 작업이다.
 
+## 게임 녹화 관제 실행하기 (Windows, 개발 전용)
+
+`git pull` 후 `scripts\windows\start_recorder.bat`을 더블클릭하면 된다.
+
+- Python 3.12·FFmpeg 가 없으면 winget 으로 설치할지 묻는다. 가상환경과 의존성은 알아서 준비한다(저장소 밖 `%LOCALAPPDATA%\ChronosCoach`).
+- 브라우저에 녹화 관제가 열린다. 본인 게임이 시작되면 자동으로 녹화하고 끝나면 멈춘다(관전·리플레이 제외).
+- 인코더는 이 PC 에서 되는 것 중 가장 빠른 것(NVIDIA → Intel → CPU)을 자동으로 고른다.
+- 녹화 파일은 `artifacts\recordings\`(Git 제외)에 저장된다. 다른 플레이어 정보가 들어 있으니 공유·커밋하지 않는다.
+- 화면만 미리 보려면 `start_recorder.bat --demo`(가짜 게임). WSL 터미널에서는 `scripts/windows/start_recorder.sh --demo`. 자세한 내용은 [녹화 방식 비교](docs/recording/CAPTURE_OPTIONS.md).
+
 ## 합성 경기 한 건 실행하기
 
 설치 후 저장소 루트에서 아래 명령을 실행한다.

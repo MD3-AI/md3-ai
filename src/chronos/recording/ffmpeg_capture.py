@@ -33,8 +33,60 @@ class CaptureConfig:
     quality: int = 23  # nvenc -cq / x264 -crf (낮을수록 고화질)
 
 
+ENCODER_PREFERENCE = ("h264_nvenc", "h264_qsv", "libx264")  # 빠른(=게임 부담 적은) 순서
+
+
 def find_ffmpeg() -> str | None:
-    return os.getenv("CHRONOS_FFMPEG") or shutil.which("ffmpeg")
+    """FFmpeg 찾기: 환경변수 → PATH → winget 설치 위치 (사용자 폴더 기준, 개인 경로 고정 없음).
+
+    winget 으로 막 설치하면 열려 있던 창의 PATH 에는 아직 안 잡히므로 설치 위치도 본다.
+    """
+    found = os.getenv("CHRONOS_FFMPEG") or shutil.which("ffmpeg")
+    if found:
+        return found
+    local = os.getenv("LOCALAPPDATA")
+    if not local:
+        return None
+    winget = Path(local) / "Microsoft" / "WinGet"
+    link = winget / "Links" / "ffmpeg.exe"
+    if link.exists():
+        return str(link)
+    for exe in sorted((winget / "Packages").glob("Gyan.FFmpeg*/*/bin/ffmpeg.exe")):
+        return str(exe)
+    return None
+
+
+def encoder_works(ffmpeg: str, encoder: str, *, timeout: float = 15.0) -> bool:
+    """인코더가 이 PC 에서 실제로 돌아가는지 짧게 시험한다 (화면은 안 찍는다).
+
+    FFmpeg 에 들어 있어도 그래픽카드가 없으면 실패한다 (예: NVIDIA 없는 PC 의 nvenc).
+    합성 색 화면 0.2초를 인코딩해 버린다. 파일은 만들지 않는다.
+    """
+    pix = "nv12" if encoder == "h264_qsv" else "yuv420p"
+    cmd = [ffmpeg, "-hide_banner", "-loglevel", "error", "-f", "lavfi"]
+    cmd += ["-i", "color=c=black:s=640x360:r=30:d=0.2", "-pix_fmt", pix]
+    cmd += ["-c:v", encoder, "-f", "null", "-"]
+    try:
+        out = subprocess.run(
+            cmd,
+            check=False,
+            capture_output=True,
+            timeout=timeout,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return out.returncode == 0
+
+
+def pick_encoder(
+    ffmpeg: str, candidates: tuple[str, ...] = ENCODER_PREFERENCE
+) -> str | None:
+    """이 PC 에서 되는 인코더 중 가장 빠른 것 (NVIDIA → Intel → CPU 순)."""
+    for enc in candidates:
+        if encoder_works(ffmpeg, enc):
+            return enc
+    return None
 
 
 def build_command(ffmpeg: str, cfg: CaptureConfig, out_path: Path) -> list[str]:
@@ -53,7 +105,8 @@ def build_command(ffmpeg: str, cfg: CaptureConfig, out_path: Path) -> list[str]:
         # ddagrab 은 GPU 메모리 프레임을 주고 nvenc 는 그대로 받을 수 있다
         cmd += ["-c:v", "h264_nvenc", "-preset", "p4", "-cq", str(cfg.quality)]
     elif cfg.encoder == "h264_qsv":
-        cmd += ["-vf", "hwdownload,format=bgra", "-c:v", "h264_qsv"]
+        # qsv 는 bgra 를 못 받는 경우가 있어 nv12 로 바꿔 넘긴다
+        cmd += ["-vf", "hwdownload,format=bgra,format=nv12", "-c:v", "h264_qsv"]
         cmd += ["-global_quality", str(cfg.quality)]
     elif cfg.encoder == "libx264":
         # CPU 인코딩: GPU 프레임을 내려받아야 한다 (부하 큼)

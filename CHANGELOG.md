@@ -2,6 +2,16 @@
 
 두 팀원이 함께 쓰는 기록이다. 날짜는 한국 시간 기준으로 최신 날짜를 위에 둔다. 같은 날에는 날짜 제목을 한 번만 쓰고 새 작업을 해당 날짜 맨 위에 추가한다. 기존 항목은 보존한다.
 
+## 2026-12-23
+
+### ODK2 · 녹화 웹 관제 Windows 실행기와 인코더 자동 선택
+
+- **변경 내용** — `scripts/windows/start_recorder.bat`(더블클릭)·`start_recorder.ps1`을 추가했다. Python 3.12 와 FFmpeg 를 찾고 없으면 winget 설치를 묻는다. 가상환경은 저장소 밖(`%LOCALAPPDATA%\ChronosCoach\venv-py312`)에 만들고 `pyproject.toml`이 바뀌었을 때만 의존성을 다시 설치한 뒤 웹 관제를 실행한다. `ffmpeg_capture.py`: winget 설치 위치에서도 FFmpeg 를 찾고(`find_ffmpeg`), 합성 화면으로 인코더를 짧게 시험해 되는 것 중 가장 빠른 것을 고른다(`encoder_works`·`pick_encoder`, NVIDIA → Intel → CPU). Intel(qsv) 명령은 nv12 로 바꿔 넘기게 고쳤다. `service.py`: 실제 모드 시작 시 인코더를 자동으로 고르고 NVIDIA 가 아니면 30fps 로 시작한다. WSL 터미널용 바로가기 `start_recorder.sh`(Windows 실행기를 대신 부름)와, `.bat`·`.ps1`을 CRLF 로 받게 하는 `.gitattributes`를 추가했다(`.bat`은 ASCII 로 둔다: cmd.exe 가 UTF-8 한글을 잘못 읽음). README 에 실행 방법을 추가했다.
+- **이유** — 팀원이 `git pull` 후 별도 설정 없이 실행할 수 있게 하고, GPU 없는 PC 에서도 녹화되게 하기 위해서다. 새 Python 라이브러리는 없다(winget·FFmpeg 는 기존 계획의 실행 도구).
+- **검증** — `chronos312`에서 `python -m pytest tests -q` 131개 통과(새 3개: winget 위치 찾기, 인코더 선택 순서, qsv 명령). 내장 그래픽 PC(Intel UHD 730)에서 winget 으로 Python 3.12.10·FFmpeg 9.1 설치 후 시험: nvenc 실패(NVIDIA 없음), qsv·libx264 성공. `ddagrab → qsv` 2초를 파일 없이(null 출력) 돌려 정상 종료, 60fps 목표에 약 46fps. 실행기로 실제 모드 웹 관제가 Windows Python 으로 뜨는 것, WSL 바로가기로 데모가 뜨는 것 확인. **실제 게임 녹화·입력·이벤트는 아직 미시험.**
+- **팀원 확인** — B 담당 영역·`schemas/` 변경 없음. 팀원 PC 에서는 `start_recorder.bat` 더블클릭만 하면 된다(데모: `--demo`).
+- **다음 작업** — ODK2: 이 PC(qsv 30fps)와 집 GPU PC(nvenc)에서 실제 게임 한 판 녹화 후 영상·좌표·창 감지·이벤트·형식 검사 확인.
+
 ## 2026-12-22
 
 ### ODK2 · 녹화 웹 관제 (개발 전용, 실기 미시험)

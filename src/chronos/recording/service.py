@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any
 
 from chronos.recording.core import RecorderConfig, RecordingCore
+from chronos.recording.ffmpeg_capture import find_ffmpeg, pick_encoder
 from chronos.recording.inputs import LOL_WINDOW_TITLE
 from chronos.recording.session_format import RecordingSession
 from chronos.recording.supervisor import (
@@ -120,6 +121,24 @@ class RecorderService:
             "관제 서비스 시작" + (" (데모: 가짜 게임이 곧 시작됩니다)" if demo else "")
         )
         self.recover_orphans()
+        if not demo and sys.platform == "win32":
+            self._auto_pick_encoder()
+
+    def _auto_pick_encoder(self) -> None:
+        """실제 모드 시작 시 이 PC 에서 되는 인코더를 골라 기본값으로 둔다 (화면에서 바꿀 수 있음)."""
+        exe = find_ffmpeg()
+        if exe is None:
+            self.log("FFmpeg 를 찾지 못했습니다. 사전 점검을 확인하세요.", "warn")
+            return
+        enc = pick_encoder(exe)
+        if enc is None:
+            self.log("쓸 수 있는 인코더가 없습니다 (nvenc/qsv/x264 모두 실패).", "warn")
+            return
+        self.settings.encoder = enc
+        if enc != "h264_nvenc":
+            # 내장 그래픽·CPU 인코딩은 60fps 가 버거워 게임이 끊길 수 있다 (내장 그래픽 PC 실측 약 46fps)
+            self.settings.fps = 30
+        self.log(f"인코더 자동 선택: {enc}, {self.settings.fps}fps")
 
     def recover_orphans(self) -> list[str]:
         """'녹화 중'으로 남은 세션(전원 꺼짐·강제 종료)을 '불완전'으로 정리한다.

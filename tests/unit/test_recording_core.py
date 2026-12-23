@@ -359,3 +359,47 @@ def test_record_script_refuses_on_non_windows(monkeypatch):
     spec.loader.exec_module(mod)
     monkeypatch.setattr(mod.sys, "platform", "linux")
     assert mod.main([]) == 2
+
+
+# --- Windows 실행기 보조: FFmpeg 찾기·인코더 자동 선택 (실제 FFmpeg 없이) ---
+
+
+def test_find_ffmpeg_looks_in_winget_packages(tmp_path, monkeypatch):
+    from chronos.recording import ffmpeg_capture as fc
+
+    exe = (
+        tmp_path
+        / "Microsoft"
+        / "WinGet"
+        / "Packages"
+        / "Gyan.FFmpeg_x"
+        / "ffmpeg-9.1"
+        / "bin"
+    )
+    exe.mkdir(parents=True)
+    (exe / "ffmpeg.exe").write_bytes(b"")
+    monkeypatch.delenv("CHRONOS_FFMPEG", raising=False)
+    monkeypatch.setattr(fc.shutil, "which", lambda _name: None)
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    assert fc.find_ffmpeg() == str(exe / "ffmpeg.exe")
+    monkeypatch.setenv("CHRONOS_FFMPEG", "custom.exe")  # 환경변수가 가장 우선
+    assert fc.find_ffmpeg() == "custom.exe"
+
+
+def test_pick_encoder_prefers_fastest_working(monkeypatch):
+    from chronos.recording import ffmpeg_capture as fc
+
+    works = {"h264_nvenc": False, "h264_qsv": True, "libx264": True}  # NVIDIA 없는 PC
+    monkeypatch.setattr(fc, "encoder_works", lambda _exe, enc: works[enc])
+    assert fc.pick_encoder("ffmpeg") == "h264_qsv"
+    works["h264_qsv"] = False
+    assert fc.pick_encoder("ffmpeg") == "libx264"
+    works["libx264"] = False
+    assert fc.pick_encoder("ffmpeg") is None
+
+
+def test_qsv_command_converts_to_nv12():
+    from chronos.recording.ffmpeg_capture import CaptureConfig, build_command
+
+    cmd = build_command("ffmpeg", CaptureConfig(encoder="h264_qsv"), Path("v.mp4"))
+    assert "hwdownload,format=bgra,format=nv12" in cmd
