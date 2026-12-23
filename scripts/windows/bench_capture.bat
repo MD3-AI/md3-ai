@@ -1,6 +1,6 @@
 @echo off
 rem Capture method benchmark (Windows, dev only). Run start_recorder.bat once first (it creates the venv).
-rem Start a game (Practice Tool), run this, go back to the game and keep moving for about 2-3 minutes.
+rem Start a game (Practice Tool), run this, go back to the game and keep moving for about 3 minutes.
 rem Nothing is saved except the result file. Keep this file ASCII + CRLF.
 chcp 65001 >nul
 set PYTHONUTF8=1

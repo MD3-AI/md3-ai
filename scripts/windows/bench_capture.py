@@ -1,7 +1,7 @@
 """녹화 방식 비교 시험 (Windows, 개발 전용).
 
 게임(연습 모드 권장)을 하는 동안 실행하면 여러 녹화 방식을 차례로 몇 초씩 돌려
-'실제로 몇 fps 를 찍었는지'를 잰다. 영상은 저장하지 않는다 (출력은 null).
+'실제로 몇 fps 를 찍었는지'와 '가장 길게 멈춘 시간'을 잰다. 영상은 저장하지 않는다 (출력은 null).
 게임에는 아무것도 하지 않는다: 화면을 읽기만 한다 (주입·메모리 읽기 없음).
 
 예 (Windows, 저장소 폴더에서):
@@ -9,13 +9,15 @@
     python scripts\\windows\\bench_capture.py --seconds 15 --wait 10
 
 방식:
-    A  dda_qsv         화면 복제(ddagrab) → CPU 로 복사 → Intel 인코더 (지금 기본)
+    A  dda_qsv         화면 복제(ddagrab) → CPU 로 복사 → Intel 인코더 (12-23 이전 기본)
     B  dda_qsv_lp      A + Intel 저전력 모드 (게임 연산 장치 대신 인코딩 전용 회로)
     C  dda_x264        화면 복제 → CPU 인코딩 (x264 veryfast, 인코딩에 그래픽 안 씀)
     D  gfx_qsv_lp      Windows Graphics Capture(게임 창만) → 복사 → 저전력 Intel
-    E  gfx_x264        Windows Graphics Capture(게임 창만) → 복사 → CPU 인코딩
+    E  gfx_x264        녹화기의 CPU 설정 그대로 (게임 창 → 복사 → CPU 인코딩)
     F  gfx720_qsv_lp   게임 창을 캡처하면서 720p 로 축소 → 복사(양 절반 이하) → 저전력 Intel
     G  gfx720_x264     게임 창 720p 캡처 → 복사 → CPU 인코딩
+    H  gfx_hwmap_lp    녹화기의 Intel 설정 그대로 (게임 창 → 복사 없이 저전력 Intel)
+E·H 는 build_command 에서 가져오므로 녹화기 설정을 바꾸면 같이 바뀐다.
 
 참고 (12-23 확인):
 - 그래픽 우선순위 올리기(OBS 방식, D3DKMTSetProcessSchedulingPriorityClass)는 자기 프로세스에만 되고
@@ -30,20 +32,44 @@ import argparse
 import json
 import subprocess
 import sys
+import tempfile
 import time
+from itertools import pairwise
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "src"))
 
-from chronos.recording.ffmpeg_capture import find_ffmpeg, parse_ffmpeg_stats
+from chronos.recording.ffmpeg_capture import (
+    CaptureConfig,
+    build_command,
+    find_ffmpeg,
+    parse_ffmpeg_stats,
+)
 
 GAME_EXE = r"League of Legends\.exe"
 
 
+def recorder_args(encoder: str, fps: int) -> list[str]:
+    """녹화기가 실제로 쓰는 입력·필터·인코더 인자 (출력 파일 설정은 뺀다)."""
+    cmd = build_command("ffmpeg", CaptureConfig(fps=fps, encoder=encoder), Path("x"))
+    return cmd[cmd.index("-f") : cmd.index("-an")]
+
+
+def longest_gap_ms(times: list[float], seconds: float) -> int | None:
+    """새 프레임 없이 가장 오래 멈춘 시간. 끝까지 멈춰 있던 구간도 센다."""
+    if not times:
+        return None
+    return round(
+        max(b - a for a, b in pairwise([*times, max(seconds, times[-1])])) * 1000
+    )
+
+
 def variants(fps: int) -> dict[str, list[str]]:
     """이름 → FFmpeg 입력·필터·인코더 인자."""
-    dda = ["-f", "lavfi", "-i", f"ddagrab=output_idx=0:framerate={fps}:draw_mouse=1"]
+    # dup_frames=0: 새 화면이 없을 때 같은 화면을 반복해 fps 가 높게 나오지 않게 한다
+    dda_opts = f"output_idx=0:framerate={fps}:draw_mouse=1:dup_frames=0"
+    dda = ["-f", "lavfi", "-i", f"ddagrab={dda_opts}"]
     gfx_opts = f"window_exe={GAME_EXE}:max_framerate={fps}:capture_cursor=1"
     gfx = ["-f", "lavfi", "-i", f"gfxcapture={gfx_opts}"]
     # 캡처하면서 그래픽 안에서 720p 로 줄인다 (CPU 로 복사하는 양이 1080p 의 약 44%)
@@ -63,22 +89,34 @@ def variants(fps: int) -> dict[str, list[str]]:
         "B dda_qsv_lp": [*dda, "-vf", dl, *qsv_lp],
         "C dda_x264": [*dda, "-vf", dl420, *x264],
         "D gfx_qsv_lp": [*gfx, "-vf", dl, *qsv_lp],
-        "E gfx_x264": [*gfx, "-vf", dl420, *x264],
+        "E gfx_x264": recorder_args("libx264", fps),
         "F gfx720_qsv_lp": [*gfx720, "-vf", dl, *qsv_lp],
         "G gfx720_x264": [*gfx720, "-vf", dl420, *x264],
+        "H gfx_hwmap_lp": recorder_args("h264_qsv", fps),
     }
 
 
 def run_one(ffmpeg: str, args: list[str], seconds: int) -> dict:
     cmd = [ffmpeg, "-hide_banner", "-loglevel", "error", "-stats", *args]
-    cmd += ["-t", str(seconds), "-an", "-f", "null", "-"]
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-    t0 = time.monotonic()
-    proc = subprocess.Popen(
-        cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, creationflags=flags
-    )
-    _, err = proc.communicate(timeout=seconds + 30)
-    wall = time.monotonic() - t0
+    with tempfile.TemporaryDirectory() as tmp:
+        # 프레임마다 시각만 적게 한다 (화면 내용은 저장하지 않음)
+        times_file = Path(tmp) / "times.txt"
+        cmd += ["-stats_enc_pre:v", str(times_file), "-stats_enc_pre_fmt:v", "{t}"]
+        cmd += ["-fps_mode", "passthrough", "-t", str(seconds), "-an"]
+        cmd += ["-f", "null", "-"]
+        t0 = time.monotonic()
+        proc = subprocess.Popen(
+            cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, creationflags=flags
+        )
+        try:
+            _, err = proc.communicate(timeout=seconds + 30)
+        except subprocess.TimeoutExpired:
+            proc.kill()  # 멈춘 방식 하나 때문에 나머지 시험까지 끝나지 않게
+            _, err = proc.communicate()
+        wall = time.monotonic() - t0
+        raw = times_file.read_text(encoding="utf-8") if times_file.exists() else ""
+    times = [float(x) for x in raw.split()]
     text = err.decode("utf-8", "replace")
     st = parse_ffmpeg_stats(text)
     dur = (st.get("duration_ms") or 0) / 1000
@@ -87,6 +125,7 @@ def run_one(ffmpeg: str, args: list[str], seconds: int) -> dict:
         "exit": proc.returncode,
         "frames": st.get("frames"),
         "fps": round(st["frames"] / dur, 1) if st.get("frames") and dur else None,
+        "longest_gap_ms": longest_gap_ms(times, dur),
         "speed": (st.get("speed_x1000") or 0) / 1000 or None,
         "dropped": st.get("dropped"),
         "wall_s": round(wall, 1),
@@ -125,12 +164,12 @@ def main(argv: list[str] | None = None) -> int:
     for name, fargs in todo.items():
         r = run_one(ffmpeg, fargs, args.seconds)
         results[name] = r
-        print(f"{name:18s} fps={r['fps']}  속도={r['speed']}  버림={r['dropped']}  "
+        print(f"{name:18s} fps={r['fps']}  최장멈춤={r['longest_gap_ms']}ms  속도={r['speed']}  버림={r['dropped']}  "
               f"exit={r['exit']} {r['errors'] or ''}")  # fmt: skip
         time.sleep(2)
     print("\n결과 (목표", args.fps, "fps, 높을수록 좋음):")
     for name, r in sorted(results.items(), key=lambda kv: -(kv[1]["fps"] or 0)):
-        print(f"  {name:18s} {r['fps']}")
+        print(f"  {name:18s} {r['fps']}fps  최장 멈춤 {r['longest_gap_ms']}ms")
     if args.out:
         args.out.parent.mkdir(parents=True, exist_ok=True)
         args.out.write_text(

@@ -528,3 +528,21 @@ def test_video_stats_effective_fps():
         "effective_fps": 27.0,
     }
     assert video_stats({}) == {}
+
+
+def test_bench_uses_recorder_settings_and_counts_stalls():
+    """비교 도구는 녹화기와 같은 설정을 재고, 끝까지 멈춘 구간도 멈춤으로 센다."""
+    path = Path(__file__).resolve().parents[2] / "scripts/windows/bench_capture.py"
+    spec = importlib.util.spec_from_file_location("bench_capture", path)
+    bench = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(bench)
+
+    found = bench.variants(30)
+    for name, encoder in (("E gfx_x264", "libx264"), ("H gfx_hwmap_lp", "h264_qsv")):
+        cmd = build_command(
+            "ffmpeg", CaptureConfig(fps=30, encoder=encoder), Path("v.mp4")
+        )
+        assert " ".join(found[name]) in " ".join(cmd)
+    assert bench.longest_gap_ms([0.0, 0.1, 0.5], 0.6) == 400
+    assert bench.longest_gap_ms([0.0, 0.1], 2.1) == 2000
+    assert bench.longest_gap_ms([], 5) is None
