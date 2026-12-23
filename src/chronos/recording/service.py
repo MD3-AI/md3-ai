@@ -141,7 +141,12 @@ class RecorderService:
         if enc != "h264_nvenc":
             # 내장 그래픽·CPU 인코딩은 60fps 가 버거워 게임이 끊길 수 있다 (내장 그래픽 PC 실측 약 46fps)
             self.settings.fps = 30
-        self.log(f"인코더 자동 선택: {enc}, {self.settings.fps}fps")
+        why = {
+            "h264_nvenc": "NVIDIA 그래픽카드 있음 → 인코딩 전용 칩",
+            "libx264": "NVIDIA 없음(내장 그래픽) → CPU 인코딩 (게임과 그래픽을 나눠 쓰지 않음)",
+            "h264_qsv": "NVIDIA 없음, CPU 인코딩 불가 → Intel 내장 인코더",
+        }.get(enc, "")
+        self.log(f"인코더 자동 선택: {enc}, {self.settings.fps}fps · {why}")
 
     def recover_orphans(self) -> list[str]:
         """'녹화 중'으로 남은 세션(전원 꺼짐·강제 종료)을 '불완전'으로 정리한다.
