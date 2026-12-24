@@ -141,3 +141,21 @@ def test_key_with_invalid_characters_does_not_reach_client(monkeypatch):
     monkeypatch.setenv("RIOT_API_KEY", "fake-잘못입력")
     r = TestClient(create_app()).post("/history", json={"riot_id": "연습#예제"})
     assert r.status_code == 503 and "fake-" not in r.text
+
+
+def test_timeline_groups_participation_within_five_seconds():
+    from chronos.api.history import review_events
+
+    events = [
+        {"type": "CHAMPION_KILL", "timestamp": 30000, "killerId": 1},
+        {"type": "CHAMPION_KILL", "timestamp": 25000, "assistingParticipantIds": [1]},
+        {"type": "CHAMPION_KILL", "timestamp": 30001, "killerId": 1},
+        {"type": "CHAMPION_KILL", "timestamp": 29000, "victimId": 1},
+        {"type": "ELITE_MONSTER_KILL", "timestamp": 5000, "killerId": 1},
+        {"type": "CHAMPION_KILL", "timestamp": 2000, "killerId": 7},
+    ]
+    cards = review_events([{"events": events}], 1)
+    assert [c["decision_ms"] for c in cards] == [5000, 25000, 29000, 30001]
+    assert [c["review_start_ms"] for c in cards] == [0, 10000, 14000, 15001]
+    assert cards[1]["event_count"] == 2
+    assert all(c["mode"] == "hold" and not c["choices"] for c in cards)

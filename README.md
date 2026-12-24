@@ -4,6 +4,18 @@
 
 **멀티모달 시계열 기반 의사결정 분석 AI** — 종료된 LoL 경기에서 누가, 언제, 어디서, 무엇을, 왜 다르게 했으면 더 좋은 결과를 기대할 수 있었는지 근거와 한계를 분석하는 2인 개발 프로젝트.
 
+## 하이라이트에서 바로 복기하기
+
+Windows에서 빌드한 **ChronosCoach.exe**를 실행하면 브라우저가 열린다. 팀 서버 주소와 Riot 키가 없어도 영상 복기가 가능하다. 실행 파일은 로컬 빌드 결과물이며 Git에는 포함하지 않는다. 소스로 실행할 때는 프로젝트 환경에서 `python replay_desktop.py`를 사용한다.
+
+1. 기본 문서 폴더의 `League of Legends/Highlights`에서 MP4와 WebM을 최신순으로 표시한다. 제목을 누르면 바로 재생된다. 저장 위치를 바꿨다면 **다른 폴더 선택**을 누른다. **새로고침**은 기본 폴더를 다시 읽는다.
+2. **교전 장면 추가** 또는 **저체력 장면 추가**를 누르면 현재 재생 위치를 기록한다. 체력 바가 없는 관전 영상도 가능하다. 같은 유형을 5초 이내에 다시 표시하면 기존 카드를 연다. **장면 시작에서 정지**로 해당 시각을 확인한 뒤 **이어서 재생**하거나 질문으로 돌아갈 수 있다. 이때 당시 플레이어에게 보이지 않았던 정보는 답변에 사용하지 않는다.
+3. 장면의 상황과 조건을 차례로 선택하면 두 가지 행동과 각각의 부담을 확인할 수 있다. 기억이 불분명하면 **확인 불가**를 선택한다. 조건이 확인되지 않으면 과제를 요청하지 않는다.
+4. **AI 연습 과제 받기**를 누르면 로컬 모델이 조건에 맞는 후보를 두 순서로 검토한다. 선택이 다르면 두 과제를 비교하도록 표시한다. **과제 선정 근거**에서 사용한 답변과 모델 처리 기록을 볼 수 있다. 모델이 없거나 검증에 실패하면 기본 과제임을 표시한다.
+5. 다음 경기 목표를 입력하고 **복기 기록 저장 (.txt)**을 누른다. 직접 표시와 자동 감지 목록의 기록은 따로 저장한다. 영상을 바꾸거나 창을 닫으면 화면의 기록은 초기화된다.
+
+영상 파일과 목표 메모는 모델에 전달하지 않는다. 이 기능은 영상의 픽셀을 모델이 해석하는 방식이 아니다. 장면 시각과 사용자가 답한 상황·조건을 바탕으로 과제를 고른다. 상세 설정은 [로컬 코치 사용 및 검증](docs/LOCAL_COACH.md)을 참고한다.
+
 ## 녹화 영상으로 먼저 복기하기
 
 프로젝트 환경에서 `python run.py server`를 실행해 [첫 화면](http://127.0.0.1:8000/)을 연다. 영상 분석에는 Riot 키가 필요 없다. 기존 Riot ID 검색은 하단에서 펼칠 수 있다.
@@ -20,7 +32,7 @@
 
 실제 조회는 기본적으로 꺼져 있다. [사용 범위](docs/policies/DATA_AND_POLICY_CHECKLIST.md)를 확인하고 이용 승인을 받은 뒤 로컬 `.env`에 `RIOT_API_ENABLED=true`와 `RIOT_API_KEY`를 설정한다. [Riot 공식 문서](https://developer.riotgames.com/docs/lol)에 따라 게임 이름과 태그로 계정을 찾는다. 비밀번호는 필요 없다.
 
-현재 한국 서버 랭크 목록을 5건씩 요청한다. 선택한 경기의 내 사망·주요 몬스터 처치 참여 시점을 최대 5개까지 복기한다. 실제 계정 경로는 모의 응답으로만 검증했다. 영상과 시야가 필요한 대안 판단, 정지 화면과 코칭 영상 출력은 후속 단계다. 실제 전적은 로컬 DB에 저장하지 않는다.
+현재 한국 서버 랭크 목록을 5건씩 요청한다. 선택한 경기의 내 사망·교전 처치 또는 도움·주요 몬스터 처치 참여 시점을 최대 5개까지 복기한다. 같은 유형의 첫 사건에서 5초 이내인 기록은 한 묶음으로 표시하고 영상은 첫 사건 15초 전부터 재생한다. 실제 계정 경로는 모의 응답으로만 검증했다. 실제 경기에서 시야와 위치를 자동으로 판단하는 기능과 코칭 영상 출력은 후속 단계다. 실제 전적은 로컬 DB에 저장하지 않는다.
 
 ## 전적에서 전체 경기 열기
 
@@ -33,13 +45,13 @@
 ### 다른 Windows 사용자에게 배포하기
 
 1. 운영자는 Riot 사용 승인을 확인한 후 서버 환경에만 `RIOT_API_ENABLED=true`와 `RIOT_API_KEY`를 설정한다. `python -m uvicorn chronos.api.shared:app --host 127.0.0.1 --port 8100`으로 전적 전용 API를 띄운다. 공개 전 HTTPS 프록시와 접근 제어, 요청 제한을 설정한다. 개발용 전체 API 서버를 공개하지 않는다.
-2. 배포 폴더에 `ChronosReplay.exe`와 `chronos-server.txt`를 함께 둔다. 텍스트 파일은 운영 중인 HTTPS 서버 기본 주소 한 줄만 담는다. API 키나 .env는 포함하지 않는다. 주소 파일이 없으면 실행할 때 주소를 묻는다. 같은 PC 개발 테스트용으로만 `http://127.0.0.1:8100`도 허용한다.
+2. 배포 폴더에 `ChronosCoach.exe`와 `chronos-server.txt`를 함께 둔다. 텍스트 파일은 운영 중인 HTTPS 서버 기본 주소 한 줄만 담는다. API 키나 .env는 포함하지 않는다. 주소 파일이 없으면 영상 복기 전용으로 시작한다. 같은 PC 개발 테스트용으로만 `http://127.0.0.1:8100`도 허용한다.
 3. 사용자는 LoL이 설치된 PC에서 실행 파일을 열고 자동으로 뜨는 브라우저에서 전적을 검색한다. 서버에 Riot ID와 검색·복기 요청만 전달한다. 영상 조회와 게임 실행은 사용자 PC에서 처리한다. 실행기 창을 닫으면 연결이 끝난다.
 4. 소스 실행은 프로젝트 환경에서 `python replay_desktop.py https://팀서버주소`를 사용한다. Windows 빌드에는 별도 Python 환경에서 `pip install pyinstaller fastapi uvicorn pydantic` 후 아래 명령을 사용한다. PyInstaller가 서버와 화면을 묶어 사용자가 Python을 설치할 필요가 없다. Conda 기반이면 빌드 시 해당 환경의 Library\bin이 PATH에 있어야 한다.
 
 ```powershell
-python -m PyInstaller --onefile --paths src --specpath build --add-data "$PWD\frontend\index.html;frontend" --name ChronosReplay replay_desktop.py
-.\dist\ChronosReplay.exe --check
+python -m PyInstaller --onefile --paths src --specpath build --add-data "$PWD\frontend\index.html;frontend" --name ChronosCoach replay_desktop.py
+.\dist\ChronosCoach.exe --check
 ```
 
 ### 녹화본 자동 연결

@@ -47,6 +47,19 @@ def test_reimport_and_reanalysis(db_dir):
             ]
             assert [s["judgment_held"] for s in scenes] == [False, True, True]
             assert len(scenes[0]["alternatives"]) == 2
+            base = f"/analyses/{rid}/scenes"
+            items = client.get(f"{base}/{scenes[0]['scene_id']}/evidence").json()[
+                "items"
+            ]
+            assert [e["id"] for e in items] == ["ev_01"]
+            assert items[0]["counts"]["nearby_ally_count"] == 2
+            assert items[0]["available_ms"] <= scenes[0]["decision_ms"]
+            assert "payload" not in items[0]
+            assert (
+                client.get(f"{base}/{scenes[1]['scene_id']}/evidence").json()["items"]
+                == []
+            )
+            assert client.get(f"{base}/absent/evidence").status_code == 404
             results.append(scenes)
         assert results[0] == results[1]
         with client.app.state.engine.connect() as db:
@@ -141,3 +154,69 @@ def test_backend_settings(db_dir, monkeypatch):
     config.write_text(sample.replace("9010", "99999"), encoding="utf8")
     with pytest.raises(ValidationError, match="port"):
         settings(config)
+
+
+def test_evidence_is_checked_at_read_time(db_dir, monkeypatch):
+    from chronos.agents import priority
+    from chronos.storage.database import evidence
+
+    monkeypatch.setenv("CHRONOS_COACH_MODEL", "test")
+    monkeypatch.setattr(priority, "generate", lambda *_: '{"win_rate":100}')
+    app = create_app(f"sqlite:///{db_dir / 'audit.db'}")
+    with TestClient(app) as client:
+        mid = client.post("/matches", json={"match_id": "fixture_001"}).json()[
+            "match_id"
+        ]
+        rid = client.post(f"/matches/{mid}/analyses").json()["run_id"]
+        data = client.get(f"/analyses/{rid}").json()
+        assert data["coach_runs"][0]["attempts"] == 2
+        assert data["coach_runs"][1]["attempts"] == 0
+        assert "win_rate" not in json.dumps(data["coaching"])
+        sid = data["coaching"][0]["scene_id"]
+        with app.state.engine.begin() as db:
+            row = next(
+                r
+                for r in db.execute(select(evidence))
+                if r.data["evidence_id"] == "ev_01"
+            )
+            updated = row.data | {
+                "available_at_ms": data["coaching"][0]["decision_ms"] + 1
+            }
+            db.execute(
+                evidence.update()
+                .where(evidence.c.evidence_id == row.evidence_id)
+                .values(data=updated)
+            )
+        response = client.get(f"/analyses/{rid}/scenes/{sid}/evidence")
+        assert response.status_code == 409
+
+
+def test_duplicate_run_is_blocked_until_completion(db_dir, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    from chronos.api import main
+
+    entered, release = Event(), Event()
+
+    def worker(engine, mid):
+        if mid == "first":
+            entered.set()
+            assert release.wait(8)
+        return mid
+
+    monkeypatch.setattr(main, "run_analysis", worker)
+    with (
+        TestClient(create_app(f"sqlite:///{db_dir / 'parallel.db'}")) as client,
+        ThreadPoolExecutor(max_workers=1) as pool,
+    ):
+        url = "/matches/first/analyses"
+        request = pool.submit(client.post, url)
+        try:
+            assert entered.wait(5)
+            assert client.post(url).status_code == 409
+            assert client.post("/matches/second/analyses").status_code == 200
+        finally:
+            release.set()
+        assert request.result().status_code == 200
+        assert client.post(url).status_code == 200

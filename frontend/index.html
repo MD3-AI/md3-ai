@@ -48,6 +48,27 @@ footer{margin-top:48px;border-top:1px solid #273341;padding:18px 0}
 details .hero{margin:24px auto}#findings{max-height:430px;overflow:auto}
 #clips{max-height:230px;overflow:auto}#clips button{padding:10px 14px;margin-bottom:6px}
 #clips span{min-width:0;overflow-wrap:anywhere}#clips .note{flex-shrink:0}
+#manual:empty{display:none}
+#pausePanel{padding:1px 14px;background:#142c32;border-bottom:2px solid #64e4cd}
+#studio #pauseAt{margin-right:auto}
+#pauseHint{margin:8px 0 14px}
+#studio article.selected{border:1px solid #64e4cd;box-shadow:inset 4px 0 #64e4cd}
+#studio .moment{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+#studio .moment button{margin:0}
+#studio .choice>.line,#studio .choice .line{display:flex;gap:8px;margin:12px 0}
+#studio .choice button.row{width:auto;flex:1 1 140px;padding:9px 12px;margin:0;justify-content:center;text-align:center;font-size:14px}
+#studio .choice .row[aria-pressed=true]{color:#7df3db}
+#studio .choice .row[aria-pressed=true]::before{content:'✓';font-weight:bold}
+#studio .choice .note{font-size:14px;color:#a7bacd}
+#studio .choice .drill{border-left:3px solid #64e4cd;background:#112b31;padding:12px 16px;color:#d5fff6;margin:12px 0}
+#studio .goal{background:#0b131d;padding:12px;border:1px solid #344458;border-radius:9px}
+#studio .summary{border-color:#345756;background:linear-gradient(140deg,#142932,#121b28)}
+#studio .summary button{margin:12px 10px 0 0}
+#studio .note[role=status]{overflow-wrap:anywhere}
+#studio article:focus-within{border-color:#518782}
+#studio button:focus-visible{outline:2px solid #64e4cd;outline-offset:3px}
+#studio .mini{font-size:13px;color:#c0cfde;padding:6px 10px}
+#studio h2{margin-top:22px}
 #library{margin:18px 0}#library h2{margin:0 auto 0 0}
 </style>
 <main>
@@ -55,8 +76,8 @@ details .hero{margin:24px auto}#findings{max-height:430px;overflow:auto}
 <section id="studio">
 <small>01 · 내 플레이 복기</small>
 <h1>경기 영상에서 위험했던 순간을 찾아보세요</h1>
-<p>본인 시점의 녹화 영상을 넣으면 체력 급락과 저체력 지속 구간을 찾습니다. 영상은 이 브라우저에서만 처리됩니다.</p>
-<div id="drop"><button class="primary" id="pick">경기 영상 선택</button><p class="note">여기에 파일을 끌어 놓아도 됩니다 · MP4 / WebM · 초록색 체력 바가 보이는 영상</p></div>
+<p>하이라이트를 보며 장면을 직접 표시하거나 내 체력 바를 지정해 위험 구간을 찾으세요. AI 코치에는 선택한 답변과 장면 시각만 전달됩니다.</p>
+<div id="drop"><button class="primary" id="pick">경기 영상 선택</button><p class="note">여기에 파일을 끌어 놓아도 됩니다 · MP4 / WebM · 초록색 체력 바는 자동 분석에만 필요합니다</p></div>
 <input id="upload" type="file" hidden accept="video/mp4,video/webm,.mp4,.webm">
 <section id="library">
 <div class="line"><h2>LoL 하이라이트</h2><button id="refresh">새로고침</button><button id="folderPick">다른 폴더 선택</button></div>
@@ -67,7 +88,14 @@ details .hero{margin:24px auto}#findings{max-height:430px;overflow:auto}
 <section id="workspace" hidden>
 <div class="line"><b id="filename"></b><button id="remove">영상 닫기</button></div>
 <video id="film" controls playsinline></video>
-<h2>체력 바 위치 지정</h2>
+<section id="pausePanel" hidden>
+<div class="line"><b id="pauseAt"></b><button id="backToCard" class="mini">복기 질문 보기</button><button id="continueFilm" class="primary">이어서 재생</button></div>
+<p id="pauseHint" role="status"></p>
+</section>
+<div class="line"><b>지금 장면 복기</b><button id="markFight">교전 장면 추가</button><button id="markLow">저체력 장면 추가</button></div>
+<p class="note">체력 바가 없어도 됩니다. 5초 이내에 같은 유형을 다시 누르면 기존 장면을 엽니다.</p>
+<div id="manual"></div>
+<h2>자동 분석 · 체력 바 위치 지정</h2>
 <p>영상에서 게임 화면이 보이는 순간에 멈추세요. 아래 확대 화면에서 내 체력 바의 왼쪽 끝부터 오른쪽 끝까지 드래그하세요. 빈 부분까지 포함하고 숫자를 피해 주세요.</p>
 <canvas id="strip" width="1000" height="160" aria-label="영상 하단 중앙의 체력 바 선택 영역"></canvas>
 <div class="line"><button class="primary" id="scan" disabled>전체 영상 분석</button><button id="cancel" hidden>분석 중지</button><span class="note" id="meter"></span></div>
@@ -122,6 +150,11 @@ async function api(path,body){
  return data
 }
 api('/history/config').then(c=>{
+ if(c.video_only){
+  $('historyTab').hidden=true;
+  $('mode').textContent='PC 영상 복기';
+  return
+ }
  if(c.desktop){
   $('example').hidden=true;
   $('mode').textContent='KR · PC 실행기';
@@ -306,17 +339,37 @@ async function review(match,row){
  if(!data.coaching.length)panel.append(el('div','내 사망 또는 주요 몬스터 처치 참여 기록이 없습니다.','empty'));
  for(const card of [...data.coaching].sort((a,b)=>a.decision_ms-b.decision_ms)){
  const box=el('article',''),head=el('div','','line');
- head.append(el('time',clock(card.decision_ms/1000)),el('span',card.location),el('span',card.mode==='hold'?'판단 보류':'선택지 비교','tag'));
+ head.append(el('time',clock(card.decision_ms/1000)),el('span',card.location+(card.event_count>1?' · '+card.event_count+'건':'')),el('span',card.mode==='hold'?'판단 보류':'선택지 비교','tag'));
  box.append(head,el('p',card.message));
  for(const a of card.choices){
  const block=el('div','','choice');
  block.append(el('h3',a.title),el('p','조건 · '+a.conditions.join(' / ')),el('p','기대 효과 · '+a.benefit),el('p','감수할 점 · '+a.tradeoffs.join(' / ')),el('div','근거 '+a.evidence_ids.join(', ')+' · 신뢰도 '+({medium:'보통',low:'낮음',high:'높음',unknown:'미확인'}[a.confidence]),'note'));
  box.append(block)
  }
+ if(data.run_id&&card.choices.length){
+  const detail=el('details',''),body=el('div','');
+  const trace=data.coach_runs?.find(t=>t.scene_id===card.scene_id);
+  detail.append(el('summary','판단 근거 보기 · '+(trace?.mode==='local_order'?'로컬 모델 정렬':'기본 순서')),body);
+  detail.ontoggle=async()=>{
+   if(!detail.open||body.childElementCount)return;
+   body.append(el('p','근거 확인 중…'));
+   try{
+    const result=await api('/analyses/'+encodeURIComponent(data.run_id)+'/scenes/'+encodeURIComponent(card.scene_id)+'/evidence');
+    body.replaceChildren();
+    for(const item of result.items){
+     body.append(el('p',item.id+' · '+item.source+' · 관측 '+clock(item.observed_ms/1000)+' · 이용 가능 '+clock(item.available_ms/1000)));
+     body.append(el('p','근처 아군 '+(item.counts.nearby_ally_count??'미확인')+' / 관측된 적 '+(item.counts.nearby_enemy_count_observed??'미확인')))
+    }
+    if(!result.items.length)body.append(el('p','제시할 수 있는 근거가 없습니다.'))
+   }catch(e){body.replaceChildren(el('p',e.message))}
+  };
+  box.append(detail)
+ }
  if(match.playback==='replay'&&!localVideos.has(match.id)){box.append(el('p','LoL 리플레이에서 위 시각으로 이동하세요.','note'));panel.append(box);continue}
- const jump=el('button','▶  '+clock(card.decision_ms/1000)+' 영상 보기','jump');
+ const jumpAt=card.review_start_ms??card.decision_ms;
+ const jump=el('button','▶  '+clock(jumpAt/1000)+'부터 보기','jump');
  jump.type='button';
- jump.onclick=()=>playScene(card.decision_ms);
+ jump.onclick=()=>playScene(jumpAt);
  box.append(jump);
  panel.append(box)
  }
@@ -326,6 +379,7 @@ async function review(match,row){
 const film=$('film'), strip=$('strip'), ctx=strip.getContext('2d');
 const line=document.createElement('canvas');line.width=200;line.height=3;
 const pixels=line.getContext('2d',{willReadFrequently:true});
+let manualReview=null;
 let sourceURL='', bar=null, anchor=null, job=null;
 const tell=text=>$('feedback').textContent=text;
 function hp(video,area){
@@ -375,9 +429,31 @@ strip.onpointerup=e=>{
  const a=anchor,b=point(e);anchor=null;
  if(Math.abs(a.x-b.x)<.035){tell('체력 바 전체 너비를 드래그하세요.');return}
  bar={x:Math.min(a.x,b.x),y:a.y,width:Math.abs(a.x-b.x)};
+ if($('findings').contains(focusCard))clearFocus();
  $('findings').replaceChildren();$('progress').hidden=true;tell('');preview()
 };
+let focusCard=null;
+function clearFocus(){
+ focusCard?.classList.remove('selected');focusCard=null;
+ $('pausePanel').hidden=true
+}
+function inspectMoment(card,start,title,question){
+ clearFocus();film.pause();film.currentTime=start;
+ focusCard=card;card.classList.add('selected');
+ $('pauseAt').textContent=clock(start)+' · '+title;
+ $('pauseHint').textContent=question;
+ $('pausePanel').hidden=false;
+ $('pausePanel').scrollIntoView({block:'end',behavior:'smooth'})
+}
+$('backToCard').onclick=()=>{
+ if(focusCard?.isConnected)focusCard.scrollIntoView({block:'center',behavior:'smooth'});
+ else clearFocus()
+};
+$('continueFilm').onclick=()=>film.play().catch(()=>tell('영상에서 재생 버튼을 눌러주세요.'));
+film.addEventListener('play',clearFocus);
 function clearFilm(){
+ clearFocus();
+ manualReview=null;$('manual').replaceChildren();
  for(const row of $('clips').children)row.setAttribute('aria-pressed','false');
  job?.abort();bar=anchor=null;
  film.removeAttribute('src');film.load();
@@ -455,7 +531,7 @@ function detect(samples){
   recent=recent.filter(([s])=>t-s<=4);
   const peak=recent.reduce((best,v)=>v[1]>best[1]?v:best,[t,value]);
   if(peak[1]-value>=35&&t-lastDrop>=8){
-   events.push([peak[0],t,'체력 급락',peak[1]+'% → '+value+'%','피해를 받기 직전 적의 위치와 아군의 합류 거리를 확인하세요. 한 걸음 물러나도 같은 목표를 지킬 수 있었나요?']);
+   events.push([peak[0],t,'체력 급락',peak[1]+'% → '+value+'%','피해를 받기 직전 적의 위치와 아군의 합류 거리를 확인하세요. 한 걸음 물러나도 같은 목표를 지킬 수 있었나요?','drop']);
    lastDrop=t
   }
   recent.push([t,value]);
@@ -463,24 +539,159 @@ function detect(samples){
   else{
    low??={start:t,index:-1};
    if(t-low.start>=10){
-    if(low.index<0)low.index=events.push([low.start,t,'저체력 지속','체력 30% 이하','귀환이나 회복을 미룬 이유가 있었나요? 안전한 위치에서 기다릴 수 있었는지 확인하세요.'])-1;
+    if(low.index<0)low.index=events.push([low.start,t,'저체력 지속','체력 30% 이하','귀환이나 회복을 미룬 이유가 있었나요? 안전한 위치에서 기다릴 수 있었는지 확인하세요.','low'])-1;
     events[low.index][1]=t
    }
   }
  }
  return events.sort((a,b)=>a[0]-b[0])
 }
+function coachPlan(kind,answer){
+ const options={
+  engage:[
+   ['아군이 바로 합류할 수 있었다면','먼저 짧게 견제하고 아군의 첫 스킬을 확인한 뒤 진입하세요. 진입이 늦어지면 상대가 빠질 수 있습니다.'],
+   ['합류가 늦거나 확인되지 않았다면','이동기를 남겨 두고 아군 쪽으로 거리를 좁히세요. 추격 기회는 줄어듭니다.']],
+  ambush:[
+   ['상대 위치를 놓쳤다면','시야가 있는 길로 돌아가세요. 이동 시간이 늘지만 퇴로를 확인할 수 있습니다.'],
+   ['이미 공격을 받고 있었다면','반격 전에 가장 가까운 안전 지점과 탈출기 유무를 확인하세요. 빠지면 현재 자리를 내줄 수 있습니다.']],
+  farm:[
+   ['다음 웨이브를 포기할 수 있었다면','시야가 확보된 곳으로 빠져 귀환하세요. 일부 골드와 경험치를 놓칠 수 있습니다.'],
+   ['포탑 근처에서 안전하게 정리할 수 있었다면','사거리 안에 들어오는 미니언만 처리한 뒤 귀환하세요. 오래 머물면 재교전 위험이 커집니다.']],
+  objective:[
+   ['합류까지 시간이 충분했다면','회복 후 돌아올 시간과 이동 경로를 먼저 계산하세요. 늦으면 선점 기회를 놓칠 수 있습니다.'],
+   ['바로 교전이 예상됐다면','팀에 체력 상황을 알리고 탈출 경로가 보이는 곳에서 지원하세요. 전방 압박은 약해질 수 있습니다.']]
+ };
+ const allowed=kind==='drop'?['engage','ambush']:['farm','objective'];
+ return allowed.includes(answer)?options[answer]:[]
+}
+function coachPanel(kind,start,onReview){
+ let revision=0;
+ const prompts={
+  engage:['아군 합류 가능','아군 합류 불확실'],
+  ambush:['접촉 전 적을 놓침','이미 피해를 받는 중'],
+  farm:['웨이브 포기 가능','포탑 근처에서 정리 가능'],
+  objective:['귀환할 시간 충분','교전 임박']
+ };
+ const panel=el('section','','choice'),buttons=el('div','','line'),reply=el('div','');
+ reply.setAttribute('aria-live','polite');
+ const choices=kind==='drop'?[['engage','내가 먼저 진입'],['ambush','상대가 먼저 공격']]:[['farm','라인 정리 중'],['objective','오브젝트 대기 중']];
+ panel.append(el('b','복기 코치 · 내 기억으로 상황 확인'),el('p','장면을 다시 봤을 때 어떤 상황이었나요?'),buttons,reply);
+ for(const [key,label] of [...choices,['unknown','판단하기 어려움']]){
+  const button=el('button',label,'row');
+  button.setAttribute('aria-pressed','false');
+  button.onclick=()=>{
+   for(const other of buttons.children)other.setAttribute('aria-pressed',String(button===other));
+   revision++;
+   onReview({label,hold:key==='unknown',pending:key!=='unknown'});
+   const plan=coachPlan(kind,key);
+   reply.replaceChildren(el('p',plan.length?'직전 화면에서 확인할 수 있었던 정보만 선택하세요.':'판단 보류 · 체력만으로 원인을 알 수 없습니다. 직전 장면에서 누가 먼저 움직였는지, 퇴로가 보였는지 확인하세요.'));
+   if(!plan.length)return;
+   const next=el('div','','line'),out=el('div','');
+   reply.append(next,out);
+   for(const [index,detail] of [...prompts[key],'확인 불가'].entries()){
+    const option=el('button',detail,'row');next.append(option);
+    option.onclick=async()=>{
+     const ticket=++revision;
+     for(const child of next.children)child.setAttribute('aria-pressed',String(child===option));
+     if(index===2){
+      onReview({label,hold:true});out.replaceChildren(el('p','판단 보류 · 당시 조건을 확인한 뒤 다시 선택하세요.'));return
+     }
+     const entry={label,detail,action:plan[index][1],other:plan[1-index].join(' · ')};
+     onReview(entry);
+     out.replaceChildren(el('p','근거 · 사용자 회상 / 신뢰도 낮음 / 경기 영상으로 재확인 필요','note'));
+     for(const i of [index,1-index])out.append(el('b',(i===index?'선택한 조건 · ':'다른 조건 · ')+plan[i][0]),el('p',plan[i][1]));
+     const request=el('button','AI 연습 과제 받기','jump'),status=el('p','','note');
+     status.setAttribute('role','status');
+     out.append(request,status);
+     request.onclick=async()=>{
+      out.querySelectorAll('details').forEach(node=>node.remove());
+      request.disabled=true;status.textContent='이 PC에서 검토 중입니다. 처음 실행할 때는 모델을 불러오는 데 시간이 걸립니다…';
+      try{
+       const data=await api('/coach/clip',{kind,start,answer:key,context:index?'risk':'safe'});
+       if(ticket!==revision||!panel.isConnected)return;
+       const compare=data.compare?.length>0;
+       status.textContent=compare?'모델이 제시 순서에 따라 다르게 골랐습니다. 두 과제를 비교하세요. '+data.compare.join(' / '):(data.mode==='local_order'?'Qwen3 · ':'기본 과제 (모델 응답 미사용) · ')+data.drill;
+       entry.drill=status.textContent;
+       status.className='drill';
+       const trace=data.trace;
+       if(trace){
+        entry.trace=[trace.model,trace.prompt_version,trace.elapsed_ms+'ms',trace.attempts+'회',trace.warnings.map(w=>({order_sensitive:'순서에 따라 선택 변경',model_unavailable:'모델 연결 실패',invalid_response:'응답 형식 오류',invalid_selection:'허용되지 않은 선택'}[w]||w)).join(', ')].filter(Boolean).join(' · ');
+        const explain=el('details','');
+        explain.append(el('summary','과제 선정 근거'),el('p',label+' · '+detail),el('p',trace.order_checked?'후보 순서를 바꿔도 같은 과제가 선택됐습니다.':'조건에 맞는 과제 중 하나를 안정적으로 선택하지 못했습니다.','note'),el('p',entry.trace,'note'));
+        out.append(explain)
+       }
+       if(data.mode!=='local_order'&&!compare){
+        request.disabled=false;request.textContent='AI 다시 시도';
+       }else request.hidden=true;
+       onReview(entry)
+      }catch{
+       status.textContent='로컬 코치에 연결할 수 없습니다. 조건별 대안은 계속 확인할 수 있습니다.';
+       request.disabled=false
+      }
+     }
+    }
+   }
+  };
+  buttons.append(button)
+ }
+ return panel
+}
 function report(samples){
  const valid=samples.filter(v=>v[1]!==null).length, events=detect(samples);
  tell('측정 가능 '+valid+' / '+samples.length+'개 시점 · '+(valid<2?'체력 바 위치를 다시 지정하세요.':events.length?'복기 후보 '+events.length+'건':'측정된 구간에서 기준에 해당하는 장면이 없습니다.'));
  $('findings').append(el('p','2초 간격의 화면 추정치입니다. 4초 안에 35%p 이상 감소하거나 30% 이하가 10초 이상 이어진 구간을 표시합니다. 화면 전환과 가림으로 오차가 생길 수 있으며 실수 여부는 직접 확인하세요.','note'));
- for(const [start,end,title,value,question] of events){
+ if(events.length)reviewList($('findings'),events)
+}
+function reviewList(target,events){
+ const reviews=new Map();
+ const summary=el('article','','summary'),goal=el('input','','goal'),count=el('b',''),focus=el('p',''),save=el('button','복기 기록 저장 (.txt)','jump');
+ goal.placeholder='다음 경기에서 연습할 한 가지';goal.maxLength=140;goal.style.width='100%';
+ goal.setAttribute('aria-label',goal.placeholder);
+ function update(){
+  const complete=[...reviews.values()].filter(r=>!r.hold&&!r.pending);
+  const held=[...reviews.values()].filter(r=>r.hold).length;
+  count.textContent='복기 완료 '+complete.length+' / '+events.length+' · 판단 보류 '+held+' · 미완료 '+(events.length-held-complete.length);
+  const totals=new Map();
+  for(const r of complete)totals.set(r.label,(totals.get(r.label)||0)+1);
+  focus.textContent=[...totals].map(([label,n])=>label+' '+n+'건').join(' · ')||'장면별 질문에 답하면 여기에 상황별 횟수가 표시됩니다.'
+ }
+ save.onclick=()=>{
+  const lines=['Chronos Coach · 영상 복기',target.id==='manual'?'직접 표시한 장면':'자동 감지 장면','다음 경기 목표 · '+(goal.value.trim()||'미정'),count.textContent,focus.textContent,'체력은 화면 추정값이며 상황은 사용자 회상입니다.'];
+  events.forEach(([a,b,title,value],i)=>{
+   const r=reviews.get(i);
+   lines.push('',(a===b?clock(a):clock(a)+' ~ '+clock(b))+' '+title+' '+value,!r?'미검토':r.pending?'조건 미선택 · '+r.label:r.hold?'판단 보류 · '+r.label:[r.label+' / '+r.detail,'선택 조건 · '+r.action,'대안 · '+r.other,r.drill,r.trace].filter(Boolean).join('\n'))
+  });
+  const link=el('a','');link.href=URL.createObjectURL(new Blob([lines.join('\n')],{type:'text/plain;charset=utf-8'}));
+  link.download='chronos-review.txt';link.click();setTimeout(()=>URL.revokeObjectURL(link.href),5000)
+ };
+ summary.append(count,focus,goal,save,el('p','영상 변경 시 작성 내용이 초기화됩니다. 이 목록의 기록을 먼저 저장하세요.','note'));target.append(summary);update();
+ function append([start,end,title,value,question,kind],i){
   const card=el('article',''),jump=el('button','▶  '+clock(Math.max(0,start-5))+'부터 보기','jump');
   jump.onclick=()=>{film.currentTime=Math.max(0,start-5);film.scrollIntoView({block:'center'});film.play().catch(()=>tell('재생 버튼을 눌러 주세요.'))};
-  card.append(el('time',clock(start)+' – '+clock(end)),el('h3',title+' · '+value),el('p',question),jump);
-  $('findings').append(card)
+  const controls=el('div','','moment'),pause=el('button','장면 시작에서 정지','jump');
+  pause.onclick=()=>inspectMoment(card,start,title+' · '+(target.id==='manual'?value:'자동 감지'),question);
+  controls.append(pause,jump);
+  card.append(el('time',start===end?clock(start):clock(start)+' – '+clock(end)),el('h3',title+' · '+value),el('p',question),controls,coachPanel(kind,start,r=>{reviews.set(i,r);update()}));
+  target.append(card);
+  return card
+ }
+ events.forEach(append);
+ return event=>{
+  const index=events.findIndex(e=>Math.abs(e[0]-event[0])<=5&&e[5]===event[5]);
+  if(index!==-1)return target.children[index+1];
+  events.push(event);update();return append(event,events.length-1)
  }
 }
+function mark(kind){
+ if(film.readyState<1)return;
+ film.pause();
+ const t=Math.floor(film.currentTime);
+ manualReview??=reviewList($('manual'),[]);
+ const card=manualReview([t,t,'직접 표시',kind==='drop'?'교전':'저체력','표시한 순간 이전에 무엇을 확인했나요?',kind]);
+ card.scrollIntoView({block:'center',behavior:'smooth'})
+}
+$('markFight').onclick=()=>mark('drop');
+$('markLow').onclick=()=>mark('low');
 $('cancel').onclick=()=>job?.abort();
 $('scan').onclick=async()=>{
  if(job||!bar||!Number.isFinite(film.duration)||film.duration<=0)return;
@@ -488,6 +699,7 @@ $('scan').onclick=async()=>{
  const video=document.createElement('video'), samples=[], duration=film.duration;
  video.muted=true;video.preload='auto';video.src=sourceURL;
  $('scan').disabled=true;$('cancel').hidden=$('progress').hidden=false;
+ if($('findings').contains(focusCard))clearFocus();
  $('progress').value=0;$('findings').replaceChildren();tell('체력 변화를 확인하고 있습니다…');
  try{
   for(let t=0;t<duration;t+=2){

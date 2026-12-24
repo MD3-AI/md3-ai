@@ -7,6 +7,7 @@ from uuid import uuid4
 from sqlalchemy import select
 
 from chronos.agents.coach import build_card
+from chronos.agents.priority import prioritize
 from chronos.analysis import analyze_scene
 from chronos.collectors.fixture import Fixture
 from chronos.features import build_scene_features
@@ -96,17 +97,23 @@ def run_analysis(engine, mid, *, persist_log=True):
         )
         output = []
         cards = []
+        state["coach_runs"] = []
         warnings = []
+        pending = []
+        for scene in bundle.scenes:
+            state["stage"] = "analyze"
+            sid = scene_key(mid, scene)
+            vision, values, report, card = analyze(
+                scene, bundle.video_artifact, extractor
+            )
+            card, trace = prioritize(card)
+            state["coach_runs"].append(trace)
+            cards.append(card.model_dump(mode="json"))
+            warnings.extend(vision.warnings)
+            output.append(report)
+            pending.append((sid, vision, values))
         with engine.begin() as db:
-            for scene in bundle.scenes:
-                state["stage"] = "analyze"
-                sid = scene_key(mid, scene)
-                vision, values, report, card = analyze(
-                    scene, bundle.video_artifact, extractor
-                )
-                cards.append(card.model_dump(mode="json"))
-                warnings.extend(vision.warnings)
-                output.append(report)
+            for sid, vision, values in pending:
                 state["stage"] = "store"
                 db.execute(
                     features.insert().values(

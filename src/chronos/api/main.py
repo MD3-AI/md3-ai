@@ -1,6 +1,7 @@
 """합성 경기 분석용 로컬 API."""
 
 from contextlib import asynccontextmanager
+from threading import Lock
 from typing import Literal
 
 from fastapi import FastAPI, HTTPException
@@ -8,13 +9,16 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import select
 
+from chronos.api.clip_coach import router as clip_router
 from chronos.api.history import router
 from chronos.api.video import router as video_router
 from chronos.collectors.fixture import load_fixture
 from chronos.paths import ROOT
 from chronos.pipeline.offline import AnalysisFailed, run_analysis
+from chronos.schemas import Evidence, SceneReport, validate_scene_report_evidence
 from chronos.storage.database import (
     database_url,
+    evidence,
     matches,
     open_db,
     reports,
@@ -40,9 +44,12 @@ def create_app(url=None):
 
     app = FastAPI(title="Chronos Coach", lifespan=lifespan)
 
+    active_matches: set[str] = set()
+    active_lock = Lock()
     app.state.local_playback = True
     app.include_router(router)
     app.include_router(video_router)
+    app.include_router(clip_router)
 
     @app.get("/", include_in_schema=False)
     def home():
@@ -87,6 +94,12 @@ def create_app(url=None):
 
     @app.post("/matches/{match_id}/analyses")
     def analyze(match_id: str):
+        with active_lock:
+            if match_id in active_matches:
+                raise HTTPException(
+                    409, "이 경기는 이미 분석 중입니다. 완료 후 다시 시도하세요."
+                )
+            active_matches.add(match_id)
         try:
             return {"run_id": run_analysis(app.state.engine, match_id)}
         except AnalysisFailed as exc:
@@ -95,6 +108,9 @@ def create_app(url=None):
             ) from exc
         except KeyError as exc:
             raise HTTPException(404, "경기 없음") from exc
+        finally:
+            with active_lock:
+                active_matches.discard(match_id)
 
     @app.get("/analyses/{run_id}")
     def result(run_id: str):
@@ -109,6 +125,51 @@ def create_app(url=None):
                 **row.data,
                 "report": report,
             }
+
+    @app.get("/analyses/{run_id}/scenes/{scene_id}/evidence")
+    def decision_evidence(run_id: str, scene_id: str):
+        """판단 카드가 인용한 검증된 근거의 시각과 인원만 공개한다."""
+        with app.state.engine.connect() as db:
+            report = db.scalar(select(reports.c.data).where(reports.c.run_id == run_id))
+            if not report:
+                raise HTTPException(404, "완료된 분석이 없습니다.")
+            raw = next((s for s in report["scenes"] if s["scene_id"] == scene_id), None)
+            if raw is None:
+                raise HTTPException(404, "이 분석에 없는 장면입니다.")
+            scene = SceneReport.model_validate(raw)
+            rows = db.scalars(
+                select(evidence.c.data).where(evidence.c.run_id == run_id)
+            )
+            lookup = {}
+            for row in rows:
+                if row["scene_id"] != scene_id or row["match_id"] != scene.match_id:
+                    continue
+                ev = Evidence.model_validate(row)
+                if ev.evidence_id in lookup:
+                    raise HTTPException(409, "근거 ID가 중복되었습니다.")
+                lookup[ev.evidence_id] = ev
+        if validate_scene_report_evidence(scene, lookup):
+            raise HTTPException(409, "근거 검증에 실패했습니다.")
+        ids = sorted({key for alt in scene.alternatives for key in alt.evidence_ids})
+        items = []
+        for key in ids if not scene.judgment_held else []:
+            ev = lookup[key]
+            counts = {
+                k: ev.payload[k]
+                for k in ("nearby_ally_count", "nearby_enemy_count_observed")
+                if type(ev.payload.get(k)) is int
+            }
+            items.append(
+                {
+                    "id": key,
+                    "observed_ms": ev.observed_at_ms,
+                    "available_ms": ev.available_at_ms,
+                    "source": ev.type.value,
+                    "quality": ev.quality.value,
+                    "counts": counts,
+                }
+            )
+        return {"scene_id": scene_id, "decision_ms": scene.decision_ms, "items": items}
 
     return app
 

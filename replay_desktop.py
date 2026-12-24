@@ -15,6 +15,7 @@ from fastapi import Depends, FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
+from chronos.api.clip_coach import router as clip_router
 from chronos.api.video import local_only, playback_kind, router
 
 
@@ -50,7 +51,7 @@ def query(url, body=None):
 def desktop(server):
     server = server.strip().rstrip("/")
     url = urlsplit(server)
-    if (
+    if server and (
         not url.hostname
         or url.username is not None
         or url.path
@@ -64,6 +65,7 @@ def desktop(server):
         raise ValueError("팀의 HTTPS 서버 주소를 입력하세요.")
     app = FastAPI(dependencies=[Depends(local_only)], openapi_url=None)
     app.include_router(router)
+    app.include_router(clip_router)
 
     @app.get("/")
     def home():
@@ -74,7 +76,12 @@ def desktop(server):
 
     @app.get("/history/config")
     def config():
+        if not server:
+            return {"desktop": True, "video_only": True, "enabled": False}
         return {**query(server + "/history/config"), "desktop": True}
+
+    if not server:
+        return app
 
     @app.post("/history")
     def history(body: Search):
@@ -101,10 +108,10 @@ def main():
         if len(sys.argv) > 1
         else settings.read_text(encoding="utf-8-sig").strip()
         if settings.exists()
-        else input("팀 전적 서버 주소 (https://...) > ")
+        else ""
     )
-    checking = server == "--check"
-    app = desktop("http://127.0.0.1" if checking else server)
+    checking = server in {"--check", "--check-model"}
+    app = desktop("" if checking else server)
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         sock.listen()
@@ -122,12 +129,33 @@ def main():
                 with urlopen(address, timeout=8) as response:
                     if b"open-replay" not in response.read():
                         raise RuntimeError("Missing frontend")
-                print("Chronos Replay OK")
+                if server == "--check-model":
+                    payload = {
+                        "kind": "drop",
+                        "answer": "engage",
+                        "context": "risk",
+                        "start": 10,
+                    }
+                    req = Request(
+                        address + "coach/clip",
+                        data=json.dumps(payload).encode(),
+                        headers={"Content-Type": "application/json"},
+                    )
+                    with urlopen(req, timeout=235) as response:
+                        result = json.load(response)
+                        if result["mode"] != "local_order" and not result.get(
+                            "compare"
+                        ):
+                            raise RuntimeError(
+                                "Ollama qwen3:8b unavailable or selection rejected"
+                            )
+                        print(json.dumps(result["trace"]))
+                print("Chronos Coach OK")
             finally:
                 service.should_exit = True
                 thread.join(timeout=5)
             return
-        print("이 창을 닫으면 리플레이 연결이 종료됩니다.", address)
+        print("이 창을 닫으면 영상 복기와 로컬 코치 연결이 종료됩니다.", address)
         webbrowser.open(address)
         service.run(sockets=[sock])
 

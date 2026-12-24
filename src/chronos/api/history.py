@@ -184,13 +184,17 @@ def review_events(frames, pid):
     for frame in frames:
         for event in frame.get("events") or []:
             kind = event.get("type")
+            helpers = event.get("assistingParticipantIds")
+            participated = event.get("killerId") == pid or (
+                isinstance(helpers, list) and pid in helpers
+            )
             if kind == "CHAMPION_KILL" and event.get("victimId") == pid:
                 label = "사망 직전 복기"
                 message = "사망 전 15초를 되짚어 보세요. 진입하기 전에 아군 합류 경로와 퇴로를 확인할 수 있었나요?"
-            elif kind == "ELITE_MONSTER_KILL" and (
-                event.get("killerId") == pid
-                or pid in (event.get("assistingParticipantIds") or [])
-            ):
+            elif kind == "CHAMPION_KILL" and participated:
+                label = "교전 참여"
+                message = "교전 전 15초 동안 아군과 적의 위치를 어디까지 확인했나요? 먼저 진입할 때와 기다릴 때의 위험을 비교해 보세요."
+            elif kind == "ELITE_MONSTER_KILL" and participated:
                 label = "오브젝트 처치 참여"
                 message = "처치 전 15초를 돌아보세요. 시야 확보와 아군 합류 중 어떤 준비가 먼저 끝났나요?"
             else:
@@ -200,6 +204,8 @@ def review_events(frames, pid):
             cards.append(
                 {
                     "decision_ms": event["timestamp"],
+                    "review_start_ms": max(0, event["timestamp"] - 15000),
+                    "event_count": 1,
                     "location": label,
                     "mode": "hold",
                     "message": message,
@@ -208,7 +214,17 @@ def review_events(frames, pid):
                     "scene_id": f"{kind}-{event['timestamp']}",
                 }
             )
-    return cards[:5]
+    # 교전 참여는 연속 처치를 한 구간으로 묶고 사망과 오브젝트는 별도로 유지한다.
+    grouped = []
+    latest = {}
+    for card in sorted(cards, key=lambda item: item["decision_ms"]):
+        previous = latest.get(card["location"])
+        if previous and card["decision_ms"] - previous["decision_ms"] <= 5000:
+            previous["event_count"] += 1
+            continue
+        latest[card["location"]] = card
+        grouped.append(card)
+    return grouped[:5]
 
 
 @router.post("/history/{mid}/review")

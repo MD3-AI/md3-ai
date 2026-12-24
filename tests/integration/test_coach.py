@@ -58,3 +58,70 @@ def test_wrong_count_is_not_shown(fight):
     card = build_card(report, bad, lookup)
     assert card.mode == "hold" and not card.choices
     assert "99" not in card.render()
+
+
+@pytest.mark.parametrize(
+    "bad", ["broken", "foreign", "future", "probability", "wrong_id", "duplicate"]
+)
+def test_untrusted_selection_falls_back(monkeypatch, fight, bad):
+    import json
+
+    from chronos.agents import priority
+
+    card = fight[-1]
+    choice = card.choices[-1]
+    response = {
+        "scene_id": card.scene_id,
+        "action": choice.action,
+        "evidence_ids": choice.evidence_ids,
+    }
+    payload = {
+        "broken": "{",
+        "foreign": json.dumps(response | {"scene_id": "other"}),
+        "future": json.dumps(response | {"outcome": "later"}),
+        "probability": json.dumps(response | {"win_rate": 99}),
+        "wrong_id": json.dumps(response | {"evidence_ids": ["fake"]}),
+        "duplicate": '{"action":"fake",' + json.dumps(response)[1:],
+    }[bad]
+    monkeypatch.setenv("CHRONOS_COACH_MODEL", "test:1")
+    monkeypatch.setattr(priority, "generate", lambda *_: payload)
+    result, log = priority.prioritize(card)
+    assert result == card and log["attempts"] == 2 and len(log["warnings"]) == 2
+    assert log["mode"] == "template"
+
+
+def test_priority_can_only_reorder(monkeypatch, fight):
+    import json
+
+    from chronos.agents import priority
+
+    card = fight[-1]
+    choice = card.choices[-1]
+
+    def choose(model, context):
+        assert model == "test:1" and "observed_outcome" not in context
+        return json.dumps(
+            {
+                "scene_id": card.scene_id,
+                "action": choice.action,
+                "evidence_ids": choice.evidence_ids,
+            }
+        )
+
+    monkeypatch.setenv("CHRONOS_COACH_MODEL", "test:1")
+    monkeypatch.setattr(priority, "generate", choose)
+    result, log = priority.prioritize(card)
+    assert result.choices == card.choices[::-1] and log["attempts"] == 2
+    assert (
+        priority.prioritize(card.model_copy(update={"mode": "hold", "choices": []}))[1][
+            "attempts"
+        ]
+        == 0
+    )
+
+    def unavailable(*_):
+        raise TimeoutError()
+
+    monkeypatch.setattr(priority, "generate", unavailable)
+    fallback, trace = priority.prioritize(card)
+    assert fallback == card and trace["warnings"] == ["model_unavailable"]
