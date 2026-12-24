@@ -73,6 +73,9 @@ def _player_map(data: dict[str, Any]) -> dict[str, dict[str, str]]:
 def _who(name: Any, players: dict[str, dict[str, str]]) -> dict[str, str]:
     if isinstance(name, str) and name in players:
         return dict(players[name])
+    if isinstance(name, str) and "#" in name:
+        # Riot ID(이름#태그)인데 참가자 표에 없으면 이름을 남기지 않는다 (포탑·몬스터 이름엔 # 없음)
+        return {"unit": "unknown_player"}
     return {"unit": str(name)}
 
 

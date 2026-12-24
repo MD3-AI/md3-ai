@@ -1,0 +1,516 @@
+"""리플레이 모드 녹화: 끝난 경기를 리플레이로 틀어 한 팀 시야로 녹화한다 (Role A, Windows 전용).
+
+흐름 (FUTURE_PLAN 결정 B · 10장):
+1. LCU 로 최근 경기·참가자(챔피언·팀·나인지)를 본다. 볼 챔피언을 고른다 (기본: 나).
+2. 리플레이가 없으면 다운로드, 그다음 '보기'로 게임을 연다 (LCU, 비공식 · 합의 필요).
+3. Replay API 가 열리면: 처음으로 이동·정지 → 키 F1/F2 로 그 챔피언 팀 시야 → 카메라를 그 챔피언에 고정.
+4. 게임 자체 녹화(Replay API `/replay/recording`, webm)를 켜고 1배속 재생.
+5. 1초마다 Replay API 재생 시각을 `game_events.jsonl`(game_time) 에 적는다.
+   리플레이에서는 Live Client 게임 시각이 화면 시계와 구간마다 약 3초 어긋나서 쓰지 않는다.
+6. 끝나면 리플레이의 공식 이벤트를 이름 없이 저장하고, 화면 시계(replay 위치)로 영상 시작을 맞춘다.
+
+시야 확인: 자동 확인 방법은 아직 없다 (미니맵 밝기 비교는 차이가 작아 보류).
+사람이 화면을 보고 확인해 준 경우에만 `team_fog_replay`, 아니면 `unknown` 으로 남긴다.
+`unknown`·`observer_replay` 는 학습·판단 근거로 쓰지 않는다 (AGENTS.md).
+
+사용 (Windows, 롤 클라이언트가 켜져 있어야 함):
+  python -m chronos.recording.replay_mode --list
+  python -m chronos.recording.replay_mode --game-id 8518702934 [--follow LeeSin] [--fog-confirmed yes|no]
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import secrets
+import sys
+import time
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+from chronos.paths import artifact_root
+from chronos.recording import replay_keys
+from chronos.recording.lcu import LcuClient, Participant
+from chronos.recording.live_client import _player_map, sanitize_event
+from chronos.recording.replay_api import Playback, ReplayApi
+from chronos.recording.session_format import (
+    CLOCK_FILE,
+    FORMAT_VERSION,
+    GAME_EVENTS_FILE,
+    SESSION_FILE,
+    RecordingSession,
+    sha256_file,
+)
+from chronos.schemas.contracts import CaptureMode
+
+RECORDER_VERSION = "replay-0.1"
+VIDEO_NAME = "video.webm"
+WAIT_DOWNLOAD_S = 180
+WAIT_GAME_S = 240
+# 2026-12-24: 로딩 직후 바로 이동·키 입력을 보내자 게임이 튕겼다(SentryHandleException).
+# → 응답이 연속으로 안정될 때까지, 그리고 이동이 끝날 때까지 기다린 뒤 다음 단계로 간다.
+SETTLE_POLLS = 3  # 연속 안정 응답 수 (2초 간격)
+SETTLE_EXTRA_S = 5.0  # 안정 뒤 여유
+WAIT_SEEK_S = 30
+NEAR_END_S = 3.0  # 이만큼 끝에 가까우면 API 가 답을 안 해도 다 녹화된 것으로 본다
+SILENT_LIMIT_S = 20  # 녹화 중간에 API 가 이보다 오래 답이 없으면 닫힌 것으로 본다
+END_MARGIN_S = 0.5  # 길이 - 이 값에 닿으면 끝으로 본다
+
+
+@dataclass
+class ReplayResult:
+    session_dir: Path
+    status: str
+    warnings: list[str] = field(default_factory=list)
+
+
+def choose_participant(people: list[Participant], follow: str = "me") -> Participant:
+    """follow: 'me' 또는 챔피언 영문 이름(대소문자 무시) 또는 참가자 번호."""
+    if follow == "me":
+        me = [p for p in people if p.is_me]
+        if not me:
+            raise ValueError(
+                "이 경기에서 로그인한 계정을 못 찾음 (--follow 로 챔피언 지정)"
+            )
+        return me[0]
+    for p in people:
+        if follow.lower() in (p.champion_alias.lower(), str(p.participant_id)):
+            return p
+    raise ValueError(f"참가자 없음: {follow}")
+
+
+def capture_mode_for(fog_confirmed: bool | None, fog_team: str) -> CaptureMode:
+    """사람 확인 결과 → 녹화 방식. 확인 전이면 unknown (학습 제외)."""
+    if fog_confirmed is True and fog_team in ("blue", "red"):
+        return CaptureMode.TEAM_FOG_REPLAY
+    if fog_confirmed is False:
+        return (
+            CaptureMode.OBSERVER_REPLAY
+        )  # 한 팀 시야가 아니었음 → 다 보였다고 보고 막는다
+    return CaptureMode.UNKNOWN
+
+
+class ReplayRecorder:
+    def __init__(
+        self,
+        lcu: LcuClient,
+        api: ReplayApi,
+        *,
+        root: Path | None = None,
+        set_fog: Callable[[str], bool] = replay_keys.set_fog,
+        close_game: Callable[[], bool] | None = replay_keys.close_game,
+        clock_ms: Callable[[], int] = lambda: int(time.monotonic() * 1000),
+        sleep: Callable[[float], None] = time.sleep,
+        log: Callable[[str], None] = print,
+    ):
+        self.lcu, self.api = lcu, api
+        self.close_game = close_game  # None 이면 녹화 뒤 리플레이 창을 그대로 둔다
+        self.root = root or artifact_root()
+        self.set_fog, self.clock_ms, self.sleep, self.log = (
+            set_fog,
+            clock_ms,
+            sleep,
+            log,
+        )
+
+    # ---------------------------------------------------------------- 준비
+    def _wait(
+        self, check: Callable[[], Any], timeout_s: float, step_s: float = 2.0
+    ) -> Any:
+        waited = 0.0
+        while waited <= timeout_s:
+            got = check()
+            if got:
+                return got
+            self.sleep(step_s)
+            waited += step_s
+        return None
+
+    def open_replay(self, game_id: int) -> None:
+        if self.api.playback() is not None:
+            self.log("리플레이가 이미 열려 있음 (같은 경기인지 확인하세요)")
+            return
+        if self.api.game_running():
+            # 2026-12-24: 리플레이가 열려 있는데 제어 API(/replay/*)가 없는 경우가 있었다
+            raise RuntimeError(
+                "게임 창은 열려 있는데 리플레이 제어(Replay API)가 안 됨. "
+                "리플레이 창을 닫고 다시 실행하세요"
+            )
+        state = self.lcu.replay_state(game_id)
+        if state in ("download", ""):
+            self.log("리플레이 다운로드…")
+            self.lcu.download_replay(game_id)
+            state = self._wait(
+                lambda: (
+                    (s := self.lcu.replay_state(game_id))
+                    not in ("download", "downloading", "")
+                    and s
+                ),
+                WAIT_DOWNLOAD_S,
+            )
+        if state != "watch":
+            raise RuntimeError(
+                f"리플레이를 볼 수 없음 (상태: {state}). 패치가 바뀌었거나 만료됐을 수 있음"
+            )
+        self.log("리플레이 실행…")
+        self.lcu.watch_replay(game_id)
+        if self._wait(self.api.playback, WAIT_GAME_S) is None:
+            raise RuntimeError(
+                "Replay API 가 열리지 않음 (game.cfg 의 EnableReplayApi=1 확인)"
+            )
+        self._wait_stable()
+
+    def _wait_stable(self, timeout_s: float = 60.0) -> None:
+        """playback 이 연속 SETTLE_POLLS 번 정상(이동 중 아님)일 때까지 기다린다."""
+        good, waited = 0, 0.0
+        while good < SETTLE_POLLS:
+            if waited > timeout_s:
+                raise RuntimeError(
+                    "리플레이 화면이 안정되지 않음 (게임이 튕겼을 수 있음)"
+                )
+            pb = self.api.playback()
+            good = good + 1 if (pb is not None and not pb.seeking) else 0
+            self.sleep(2.0)
+            waited += 2.0
+        self.sleep(SETTLE_EXTRA_S)
+
+    def _seek(self, time_s: float) -> Playback:
+        """time_s 로 이동(멈춤)하고, 이동이 끝날 때까지 기다린다."""
+        self.api.set_playback(time=float(time_s), paused=True, speed=1.0)
+        waited = 0.0
+        while waited <= WAIT_SEEK_S:
+            self.sleep(1.0)
+            waited += 1.0
+            pb = self.api.playback()
+            if pb is not None and not pb.seeking and abs(pb.time_s - time_s) < 2.0:
+                self.sleep(2.0)  # 이동 직후 다시 스폰되는 동안 여유
+                return pb
+        raise RuntimeError(
+            "구간 이동이 끝나지 않음 (게임이 튕겼을 수 있음 — 롤 로그 확인)"
+        )
+
+    # ---------------------------------------------------------------- 녹화
+    def run(
+        self,
+        game_id: int,
+        follow: str = "me",
+        *,
+        fog_confirmed: bool | None = None,
+        start_s: float = 0.0,
+        end_s: float | None = None,
+    ) -> ReplayResult:
+        """start_s~end_s(게임 초) 구간을 녹화한다. end_s=None 이면 끝까지."""
+        people = self.lcu.participants(game_id)
+        who = choose_participant(people, follow)
+        self.log(
+            f"볼 챔피언: {who.champion_name}({who.champion_alias}) · {who.team} 팀 · 나={who.is_me}"
+        )
+        self.open_replay(game_id)
+
+        warnings: list[str] = []
+
+        # 순서 (2026-12-24 실측): 구간 이동 직후에 게임 창이 앞으로 오면서 키를 받으면
+        # 게임이 튕겼다(SentryHandleException). 재생 중에 먼저 창을 앞으로 가져와 시야 키를
+        # 보내고, 그다음 이동·카메라 고정을 하니 문제없었다. 시야 설정은 이동 뒤에도 유지된다.
+        # Replay API 의 fogOfWar 는 '둘 다' 화면에서도 True 라 시야 확인에 못 쓴다.
+        self.api.set_playback(paused=False, speed=1.0)
+        fog_ok = self.set_fog(who.team)
+        self.log(f"팀 시야 키({who.team}): 보냄={fog_ok}")
+        if not fog_ok:
+            warnings.append(
+                "팀 시야 키를 못 보냄 (게임 창이 없거나 앞으로 못 가져옴) — 시야 미확인"
+            )
+        self.sleep(2)
+        self._seek(start_s)
+        self.sleep(1)
+        cam = False
+        for _ in range(3):
+            cam = self.api.attach_camera(who.champion_alias)
+            if cam:
+                break
+            self.sleep(0.5)
+        if not cam:
+            warnings.append("카메라 고정 실패")
+        pb = self.api.playback()
+        if pb is None:
+            raise RuntimeError("Replay API 응답 없음 (게임이 튕겼을 수 있음)")
+        start_s = pb.time_s
+        # 준비가 끝난 뒤에 세션 폴더를 만든다 (실패 시 빈 폴더가 남지 않게)
+        sid = (
+            f"rec_{datetime.now(UTC).strftime('%Y%m%dT%H%M%S')}_{secrets.token_hex(2)}"
+        )
+        sdir = self.root / "recordings" / sid
+        sdir.mkdir(parents=True)
+        length_s = pb.length_s if end_s is None else min(pb.length_s, float(end_s))
+
+        started_utc = datetime.now(UTC)
+        rec = self.api.start_recording(str(sdir), start_s, length_s)
+        if not rec or not rec.get("recording"):
+            raise RuntimeError("게임 자체 녹화를 시작하지 못함")
+        self.api.set_playback(paused=False, speed=1.0)
+        t0 = self.clock_ms()  # 영상 0초 ≈ 재생 시작 (남는 차이는 화면 시계로 잰다)
+        self.log(f"녹화 시작: 게임 {start_s:.1f}초 ~ {length_s:.1f}초")
+
+        status = "completed"
+        with (
+            (sdir / GAME_EVENTS_FILE).open("w", encoding="utf-8") as ge,
+            (sdir / CLOCK_FILE).open("w", encoding="utf-8") as ck,
+        ):
+            last_clock = -10_000
+            last_game_s, silent_s = start_s, 0.0
+            while True:
+                self.sleep(1)
+                pb = self.api.playback()
+                t = self.clock_ms() - t0
+                if pb is None:
+                    # 2026-12-24 실측: 녹화가 끝나면 게임이 영상 파일을 마무리하느라 11초쯤
+                    # 멈춰 API 가 답을 안 한다 → 끝 근처면 정상 종료, 중간이면 잠깐 기다린다
+                    if last_game_s >= length_s - NEAR_END_S:
+                        break
+                    silent_s += 1
+                    if silent_s < SILENT_LIMIT_S:
+                        continue
+                    status = "incomplete"
+                    warnings.append("리플레이가 녹화 도중 닫힘")
+                    break
+                silent_s = 0.0
+                last_game_s = pb.time_s
+                g = round(pb.time_s * 1000)
+                ge.write(
+                    json.dumps(
+                        {"t_ms": max(0, t), "kind": "game_time", "game_time_ms": g}
+                    )
+                    + "\n"
+                )
+                if t - last_clock >= 10_000:
+                    ck.write(json.dumps({"t_ms": max(0, t), "video_time_ms": max(0, t), "game_time_ms": g,
+                                         "source": "replay_api"}) + "\n")  # fmt: skip
+                    last_clock = t
+                if pb.paused or pb.seeking or abs(pb.speed - 1.0) > 1e-6:
+                    msg = "재생이 멈추거나 이동·배속됨 — 그 구간은 시간 맞추기에서 나뉨"
+                    if msg not in warnings:
+                        warnings.append(msg)
+                r = self.api.recording() or {}
+                if pb.time_s >= length_s - END_MARGIN_S or not r.get("recording", True):
+                    break
+            self._write_events(ge, t0)
+        end_t = self.clock_ms() - t0
+
+        video = self._collect_video(sdir)
+        if video is None:
+            status = "incomplete"
+            warnings.append("게임 녹화 파일(webm)을 못 찾음")
+        if self.close_game is not None:
+            # 영상 파일이 닫힌 뒤 리플레이 창을 닫는다 (경기 끝 화면 클릭 대신)
+            self.api.set_playback(paused=True)
+            closed = self.close_game()
+            self.log(
+                "리플레이 창 닫음"
+                if closed
+                else "리플레이 창을 못 닫음 — 직접 닫아 주세요"
+            )
+        mode = capture_mode_for(fog_confirmed if fog_ok else None, who.team)
+        session = {
+            "schema_version": FORMAT_VERSION,
+            "session_id": sid,
+            "status": status,
+            "recorder_version": RECORDER_VERSION,
+            "config_hash": "replay_api_webm_30fps_1080",
+            "started_at_utc": started_utc.isoformat(timespec="milliseconds").replace(
+                "+00:00", "Z"
+            ),
+            "ended_at_utc": datetime.now(UTC)
+            .isoformat(timespec="milliseconds")
+            .replace("+00:00", "Z"),
+            "capture_mode": mode.value,
+            "game": {
+                "game_id": game_id,
+                "player_team": who.team if who.is_me else None,
+                "player_participant_id": who.participant_id if who.is_me else None,
+                "resolved_by": "lcu_match_history",
+            },
+            "replay": {
+                "game_id": game_id,
+                "followed_participant_id": who.participant_id,
+                "followed_champion": who.champion_alias,
+                "followed_is_me": who.is_me,
+                "followed_team": who.team if who.team in ("blue", "red") else None,
+                "fog_requested": who.team if who.team in ("blue", "red") else None,
+                "fog_method": "replay_key",
+                "fog_verified": fog_confirmed if fog_ok else None,
+                "fog_verified_by": "user"
+                if fog_confirmed is not None and fog_ok
+                else None,
+                "camera_attached": cam,
+                "record_start_game_s": round(start_s, 3),
+                "record_end_game_s": round(length_s, 3),
+            },
+            "video": {
+                "relative_path": f"recordings/{sid}/{VIDEO_NAME}",
+                "sha256": sha256_file(video) if video else None,
+                "capture_method": "replay_api_recording",
+                "encoder": "webm",
+                "width": 1920,
+                "height": 1080,
+                "fps": 30.0,
+                "capture_region_px": [0, 0, 1920, 1080],
+                "video_start_t_ms": 0,
+                "duration_ms": max(0, end_t),
+            },
+            "inputs": {"enabled": False},
+            "game_events": {
+                "enabled": True,
+                "relative_path": f"recordings/{sid}/{GAME_EVENTS_FILE}",
+                "source": "replay_api",
+                "poll_hz": 1.0,
+            },
+            "sync": {"relative_path": f"recordings/{sid}/{CLOCK_FILE}"},
+            "warnings": warnings,
+        }
+        RecordingSession.from_dict(session)  # 형식 검사
+        (sdir / SESSION_FILE).write_text(
+            json.dumps(session, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+        )
+        if video is not None:
+            self._sync(sdir)
+        self.log(f"끝: {sid} ({status}, {mode.value})")
+        return ReplayResult(sdir, status, warnings)
+
+    def _write_events(self, ge, t0: int) -> None:
+        """리플레이의 공식 이벤트 (끝까지 본 뒤 한 번에). 이름은 챔피언·팀으로 바꾼다."""
+        players_raw = self.api.player_list()
+        players = _player_map({"allPlayers": players_raw})
+        t = max(0, self.clock_ms() - t0)
+        for e in self.api.event_data():
+            ge.write(
+                json.dumps(
+                    {
+                        "t_ms": t,
+                        "kind": "event",
+                        "event_id": int(e.get("EventID", 0)),
+                        "event_name": str(e.get("EventName", "")),
+                        "event_time_ms": round(float(e.get("EventTime", 0)) * 1000),
+                        "payload": sanitize_event(e, players),
+                    },
+                    ensure_ascii=False,
+                )
+                + "\n"
+            )
+
+    def _collect_video(self, sdir: Path) -> Path | None:
+        """게임이 '<패치>_<지역>-<경기>_NN.webm' 으로 쓴 파일 → video.webm."""
+        for _ in range(30):  # 게임이 파일을 닫을 때까지
+            files = sorted(sdir.glob("*.webm"), key=lambda p: p.stat().st_mtime)
+            files = [f for f in files if f.name != VIDEO_NAME]
+            if files and (self.api.recording() or {}).get("recording") is not True:
+                files[-1].replace(sdir / VIDEO_NAME)
+                return sdir / VIDEO_NAME
+            self.sleep(1)
+        return None
+
+    def _sync(self, sdir: Path) -> None:
+        from chronos.recording.timeline import apply_to_session
+
+        try:
+            r = apply_to_session(sdir, write=True, hud_clock=True)
+            self.log(
+                f"시간 맞추기: {r.get('status')} · 영상 보정 {r.get('video_delay_ms')}ms"
+            )
+        except Exception as e:  # noqa: BLE001 — 녹화는 끝났으니 경고만
+            self.log(f"시간 맞추기 실패: {type(e).__name__}: {e}")
+
+
+def confirm_fog(session_dir: Path, confirmed: bool) -> str:
+    """녹화 뒤 사람이 화면을 보고 '그 팀 시야였다/아니었다' 를 적는다. 바뀐 capture_mode 를 돌려준다."""
+    path = session_dir / SESSION_FILE
+    data = json.loads(path.read_text(encoding="utf-8"))
+    rp = data.get("replay") or {}
+    if not rp:
+        raise ValueError("리플레이 모드 세션이 아님")
+    rp["fog_verified"], rp["fog_verified_by"] = confirmed, "user"
+    data["replay"] = rp
+    data["capture_mode"] = capture_mode_for(
+        confirmed, rp.get("fog_requested") or ""
+    ).value
+    RecordingSession.from_dict(data)
+    path.write_text(
+        json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+    )
+    return data["capture_mode"]
+
+
+def _list(lcu: LcuClient, n: int) -> None:
+    for g in lcu.recent_games(n):
+        when = datetime.fromtimestamp(g.created_ms / 1000).strftime("%m-%d %H:%M")
+        state = lcu.replay_state(g.game_id) or "?"
+        print(
+            f"{g.game_id} · {when} · {g.game_mode} · 맵 {g.map_id} · {g.duration_s // 60}분 · 리플레이 {state}"
+        )
+    print("참가자 보기: --game-id <번호> --people")
+
+
+def main(argv: list[str] | None = None) -> int:
+    p = argparse.ArgumentParser(
+        description="리플레이 모드 녹화 (끝난 경기, 한 팀 시야)"
+    )
+    p.add_argument("--list", action="store_true", help="최근 경기 목록")
+    p.add_argument("--game-id", type=int)
+    p.add_argument("--people", action="store_true", help="참가자(챔피언·팀)만 보기")
+    p.add_argument(
+        "--follow", default="me", help="볼 챔피언: me(기본) / 영문 이름 / 참가자 번호"
+    )
+    p.add_argument(
+        "--fog-confirmed",
+        choices=["yes", "no"],
+        help="화면이 그 팀 시야였는지 사람이 확인",
+    )
+    p.add_argument("--start", type=float, default=0.0, help="녹화 시작 게임 시각(초)")
+    p.add_argument("--end", type=float, help="녹화 끝 게임 시각(초), 기본 끝까지")
+    p.add_argument(
+        "--minutes", type=float, help="시작부터 이만큼(분)만 녹화 (--end 대신)"
+    )
+    p.add_argument(
+        "--keep-open", action="store_true", help="녹화 뒤 리플레이 창을 닫지 않음"
+    )
+    p.add_argument("-n", type=int, default=10)
+    a = p.parse_args(argv)
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")
+    lcu = LcuClient.from_lockfile()
+    if a.list or not a.game_id:
+        _list(lcu, a.n)
+        return 0
+    if a.people:
+        for x in lcu.participants(a.game_id):
+            print(
+                f"{x.participant_id:2d} · {x.team:4s} · {x.champion_name}({x.champion_alias}){' · 나' if x.is_me else ''}"
+            )
+        return 0
+    fog = {"yes": True, "no": False}.get(a.fog_confirmed or "")
+    end = a.end
+    if end is None and a.minutes:
+        end = a.start + a.minutes * 60
+    close = None if a.keep_open else replay_keys.close_game
+    r = ReplayRecorder(lcu, ReplayApi(), close_game=close).run(
+        a.game_id, a.follow, fog_confirmed=fog, start_s=a.start, end_s=end
+    )
+    for w in r.warnings:
+        print("경고:", w)
+    if fog is None and sys.stdin.isatty() and (r.session_dir / SESSION_FILE).is_file():
+        ans = (
+            input(
+                "녹화 중 화면이 고른 챔피언 팀 시야(상대 쪽 안개)였나요? [y/n/모름]: "
+            )
+            .strip()
+            .lower()
+        )
+        if ans in ("y", "n"):
+            print("capture_mode →", confirm_fog(r.session_dir, ans == "y"))
+    return 0 if r.status == "completed" else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

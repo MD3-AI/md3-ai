@@ -4,6 +4,14 @@
 
 ## 2026-12-24
 
+### ODK2 · 리플레이 모드: 최근 경기 자동 실행, 고른 챔피언 팀 시야로 녹화, 자동 종료
+
+- **변경 내용** — 리플레이 모드를 추가했다: `recording/lcu.py`(롤 클라이언트로 최근 경기·참가자·리플레이 받기/실행), `recording/replay_api.py`(공식 Replay API: 재생·카메라·게임 자체 녹화), `recording/replay_keys.py`(리플레이 창에 F1/F2 팀 시야 키, 녹화 뒤 창 닫기), `recording/replay_mode.py`(전체 흐름과 명령 `--game-id … --follow me --start 300 --minutes 3`). 녹화 형식을 rec-0.3으로 올렸다(`capture_mode` team_fog_replay/observer_replay/unknown, `replay` 정보, 이벤트 출처 `replay_api`). 시야는 사람이 화면으로 확인하기 전까지 `unknown`이고, 관전(둘 다 보임) 영상은 학습 금지로 막았다. 리플레이 화면 시계는 분의 일의 자리 글자 모양으로 분 경계를 찾는다(`hud_clock.py`). `live_client.py`에서 모르는 Riot ID가 저장될 수 있던 문제를 고쳤다.
+- **이유** — 계획 B(최근 경기 리플레이 + Replay API 녹화가 데이터 경로 1번)를 앱에서 바로 쓰기 위해. 재생 전에 볼 챔피언(기본: 나)을 고르면 그 팀 시야로 녹화하고, 경기 끝 화면 클릭 없이 창을 닫는다.
+- **검증** — 전체 테스트 265개 통과(B 커밋 반영 후), 변경 파일 `ruff` 통과. 실제 경기 1판(16분)에서 리플레이 자동 실행, 내 챔피언(레드) 카메라 고정, 5:00부터 3분 녹화, 창 자동 종료를 확인했다. **F2 레드 시야는 A가 화면으로 확인**해 `team_fog_replay`로 기록했다. 영상 지연은 화면 시계 분 경계 2개가 일치했다(523~680ms). 이벤트에 닉네임·Riot ID 0건. 처음에는 구간 이동 직후 창 전환과 키 입력으로 게임이 두 번 튕겼다. 순서를 바꾼 뒤(재생 중 시야 키 → 이동 → 카메라)에는 튕기지 않았다(시험 횟수 적음). 실측 내용은 [FUTURE_PLAN 10장](docs/FUTURE_PLAN.md).
+- **팀원 확인** — **합의 필요 (B):** ① LCU(비공식 통로)와 리플레이 창 키 입력·창 닫기를 앱 기능으로 쓰는 것(공개 전 Riot 문의 대상). ② 녹화 형식 rec-0.3(`capture_mode`, `replay`)과 이벤트 출처 `replay_api`. ③ B 기록의 ④번 관련: 리플레이 모드는 따라간 챔피언·팀·나 여부를 `replay`에 저장한다. ④ B가 A 담당 `vision/`·`features/`·`analysis/`에 추가한 파일은 받았고, 내용 검토는 다음에 하겠다.
+- **다음 작업** — A: 관제 화면에 리플레이 모드 연결, 세션 영상 길이를 실제 파일 길이로 기록, 시야 자동 확인 방법, 게임 자체 녹화가 약 24.5fps라 중복 프레임 처리. 공동: 리플레이로 여러 경기 녹화.
+
 ### 이종수(B) · 녹화 경기 코칭 연결: 사망 장면 선정, 화면 인원수, 규칙, 정답표 채점
 
 - **변경 내용** — 내 사망 장면 선정(`preprocessing/scene_selection.py`), 체력바 탐지기 공통 인터페이스와 YOLO 어댑터(`vision/yolo_health_bars.py`), 판단 직전 화면 인원수(`vision/screen_observation.py`), 체력·인원 규칙(`analysis/session_rules.py`), 전체 실행(`pipeline/recorded.py`), 정답표 페이지와 채점(`evaluation/`, `scripts/make_label_page.py`, `scripts/score_coach.py`)을 추가했다. 사용법은 [녹화 경기 코칭](docs/RECORDED_COACHING.md).

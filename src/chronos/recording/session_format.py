@@ -31,7 +31,8 @@ from chronos.schemas.contracts import (
     VideoArtifact,
 )
 
-FORMAT_VERSION = "rec-0.2"  # 0.2: self_state 줄, A·S 키 추가 (0.1 도 그대로 읽힘)
+FORMAT_VERSION = "rec-0.3"  # 0.3: 리플레이 모드(capture_mode·replay·replay_api) · 0.2: self_state, A·S 키
+# 이전 판(0.1·0.2)도 그대로 읽힌다.
 
 # 경기 내부 참가자 번호(1~10), 세션 ID 모양(rec_시작시각_무작위)
 ParticipantId = Annotated[int, Field(strict=True, ge=1, le=10)]
@@ -155,7 +156,8 @@ class InputsInfo(Contract):
 class GameEventsInfo(Contract):
     enabled: StrictBool
     relative_path: StrictStr | None = None
-    source: Literal["live_client_data"] = "live_client_data"
+    # replay_api: 리플레이 모드 (게임 시각 = Replay API 재생 시각, 이벤트 = 리플레이의 공식 이벤트)
+    source: Literal["live_client_data", "replay_api"] = "live_client_data"
     poll_hz: StrictFloat | None = Field(default=None, gt=0)
     dropped_fields: list[NonBlank] = Field(default_factory=list)
 
@@ -183,6 +185,25 @@ class SyncInfo(Contract):
         return self
 
 
+class ReplayInfo(Contract):
+    """리플레이 모드 녹화 정보 (rec-0.3). 이름은 저장하지 않는다."""
+
+    game_id: NonNegative
+    followed_participant_id: ParticipantId | None = None
+    followed_champion: StrictStr | None = None  # 영문 이름 (예: LeeSin)
+    followed_is_me: StrictBool | None = None
+    followed_team: Literal["blue", "red"] | None = None
+    fog_requested: Literal["blue", "red", "both"] | None = None  # 키로 요청한 시야
+    fog_method: Literal["replay_key", "manual"] | None = None
+    # 실제로 그 팀 시야였는지: True(확인) / False(아님) / None(미확인 → capture_mode unknown)
+    fog_verified: StrictBool | None = None
+    fog_verified_by: StrictStr | None = None  # 예: user, minimap_check
+    camera_attached: StrictBool | None = None
+    recorded_by: Literal["replay_api_recording"] = "replay_api_recording"
+    record_start_game_s: StrictFloat | None = Field(default=None, ge=0)
+    record_end_game_s: StrictFloat | None = Field(default=None, ge=0)
+
+
 class DataPolicy(Contract):
     contains_third_party_info: StrictBool = True
     training_allowed: StrictBool = False  # C6/C7 합의 전 기본 false
@@ -205,14 +226,22 @@ class Gap(Contract):
 
 
 class RecordingSession(Contract):
-    schema_version: Literal["rec-0.1", "rec-0.2"] = FORMAT_VERSION
+    schema_version: Literal["rec-0.1", "rec-0.2", "rec-0.3"] = FORMAT_VERSION
     session_id: SessionId
     status: RecordingStatus
     recorder_version: NonBlank
     config_hash: NonBlank
     started_at_utc: NonBlank
     ended_at_utc: StrictStr | None = None
-    capture_mode: Literal[CaptureMode.POV_RECORDING] = CaptureMode.POV_RECORDING
+    # pov_recording: 직접 플레이 녹화 · team_fog_replay: 한 팀 시야 리플레이(시야 확인됨)
+    # observer_replay: 둘 다 보이는 리플레이(학습·판단 근거 금지) · unknown: 시야 미확인 리플레이
+    capture_mode: Literal[
+        CaptureMode.POV_RECORDING,
+        CaptureMode.TEAM_FOG_REPLAY,
+        CaptureMode.OBSERVER_REPLAY,
+        CaptureMode.UNKNOWN,
+    ] = CaptureMode.POV_RECORDING
+    replay: ReplayInfo | None = None
     game: GameInfo = Field(default_factory=GameInfo)
     video: VideoInfo
     inputs: InputsInfo
@@ -228,6 +257,20 @@ class RecordingSession(Contract):
         done = self.status is RecordingStatus.COMPLETED
         if done and (not self.ended_at_utc or self.video.duration_ms is None):
             raise ValueError("completed session needs ended_at_utc and duration")
+        is_replay = self.capture_mode is not CaptureMode.POV_RECORDING
+        if is_replay and self.replay is None:
+            raise ValueError("replay capture_mode needs replay info")
+        if self.capture_mode is CaptureMode.TEAM_FOG_REPLAY and not (
+            self.replay
+            and self.replay.fog_verified
+            and self.replay.fog_requested in ("blue", "red")
+        ):
+            raise ValueError("team_fog_replay needs a verified blue/red fog")
+        if (
+            self.capture_mode is CaptureMode.OBSERVER_REPLAY
+            and self.data_policy.training_allowed
+        ):
+            raise ValueError("observer_replay must not be training data")
         return self
 
 

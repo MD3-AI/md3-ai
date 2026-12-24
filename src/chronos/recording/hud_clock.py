@@ -48,6 +48,10 @@ MAX_TRIES = 6  # 분 경계를 최대 몇 개까지 볼지
 
 LAYOUTS = ("live", "replay")
 REPLAY_DIGIT_MIN = 150  # 리플레이 시계 숫자로 볼 밝기 (회색 0~255)
+# 2026-12-24: 리플레이 시계는 숫자 모양만 비교하면 분 바뀜(32.7)과 초 바뀜(35.1)이 구분되지
+# 않았다. 글자가 가운데 정렬이라 위치로 자를 수도 없다(숫자 폭에 따라 좌우로 밀림)
+# → 밝은 열 묶음으로 글자를 나눠 두 번째 글자(분의 일의 자리) 모양만 비교한다.
+MINUTE_ZONE = "replay_minutes"  # _scan 결과에서 분 글자 변화량 키
 
 
 @dataclass
@@ -83,6 +87,7 @@ def _scan(
     cap.set(cv2.CAP_PROP_POS_MSEC, max(0, start_ms))
     out: dict[str, list[tuple[float, float]]] = {k: [] for k in layouts}
     prev: dict[str, np.ndarray] = {}
+    glyphs: list[tuple[float, np.ndarray]] = []  # (시각, 분 글자) — 리플레이 위치만
     while True:
         ok, frame = cap.read()
         if not ok or frame is None:
@@ -100,8 +105,96 @@ def _scan(
             crop = crop.astype(np.float32)
             if k in prev and t >= start_ms:
                 out[k].append((t, float(np.abs(crop - prev[k]).mean())))
+            if k == "replay" and t >= start_ms:
+                g = _minute_glyph(crop)
+                if g is not None:
+                    glyphs.append((t, g))
             prev[k] = crop
+    if "replay" in layouts:
+        out[MINUTE_ZONE] = _stable_glyph_changes(glyphs)
     return out
+
+
+GLYPH_STABLE_MS = 1500  # 분 글자가 바뀐 앞뒤로 이만큼 같은 모양이어야 진짜 바뀜
+GLYPH_SAME = 8.0  # 이 변화량 이하면 같은 글자
+
+
+def _stable_glyph_changes(
+    glyphs: list[tuple[float, np.ndarray]],
+) -> list[tuple[float, float]]:
+    """분 글자가 바뀌고 앞뒤로 GLYPH_STABLE_MS 동안 유지된 곳만 (시각, 변화량)."""
+    out = []
+    for i in range(1, len(glyphs)):
+        t, g = glyphs[i]
+        d = _glyph_diff(glyphs[i - 1][1], g)
+        if d <= GLYPH_SAME:
+            continue
+        before = [h for tt, h in glyphs[:i] if t - tt <= GLYPH_STABLE_MS]
+        after = [h for tt, h in glyphs[i:] if tt - t <= GLYPH_STABLE_MS]
+        span_ok = (
+            glyphs[0][0] <= t - GLYPH_STABLE_MS and glyphs[-1][0] >= t + GLYPH_STABLE_MS
+        )
+        if (
+            span_ok
+            and all(_glyph_diff(h, glyphs[i - 1][1]) <= GLYPH_SAME for h in before)
+            and all(_glyph_diff(h, g) <= GLYPH_SAME for h in after)
+        ):
+            out.append((t, d))
+    return out
+
+
+def _minute_glyph(binary: np.ndarray) -> np.ndarray | None:
+    """'MM:SS' 이진 이미지에서 두 번째 글자(분의 일의 자리). 글자 수가 안 맞으면 None."""
+    on = binary.max(axis=0) > 0
+    runs, start = [], None
+    for x, v in enumerate([*on, False]):
+        if v and start is None:
+            start = x
+        elif not v and start is not None:
+            runs.append((start, x))
+            start = None
+    if len(runs) != 5:  # 0 · 6 · 콜론 · 0 · 0 (배경이 섞이면 버림)
+        return None
+    a, b = runs[1]
+    return binary[:, a:b]
+
+
+def _glyph_diff(g1: np.ndarray | None, g2: np.ndarray | None) -> float:
+    if g1 is None or g2 is None:
+        return 0.0
+    w = max(g1.shape[1], g2.shape[1])
+    pad = [np.pad(g, ((0, 0), (0, w - g.shape[1]))) for g in (g1, g2)]
+    return float(np.abs(pad[0] - pad[1]).mean())
+
+
+SNAP_MS = 400  # 분 글자 변화 → 바로 앞 초 바뀜까지 허용 거리
+
+
+def _minute_from_zone(
+    zone: list[tuple[float, float]], ticks: list[float] | None = None
+) -> float | None:
+    """분 숫자 글자가 뚜렷하게 한 번 바뀐 프레임 시각. 없거나 애매하면 None.
+
+    ticks(초가 바뀐 프레임 시각)가 있으면 변화를 바로 앞 초 바뀜 시각에 맞추고, 초 바뀜과
+    겹치지 않는 변화(배경 잡음)는 버린다. 글자를 못 읽은 프레임이 끼면 변화가 늦게 잡히기 때문
+    (2026-12-24 실측: 시계는 119.1초에 바뀌었는데 글자 변화는 119.4초에 잡힘).
+    """
+    cand = []
+    for t, d in zone:
+        if d <= GLYPH_SAME:
+            continue
+        if ticks is not None:
+            before = [k for k in ticks if 0 <= t - k <= SNAP_MS]
+            if not before:
+                continue
+            t = max(before)
+        cand.append((d, t))
+    cand.sort(reverse=True)
+    if not cand:
+        return None
+    if len(cand) > 1 and cand[1][0] * 2 > cand[0][0]:
+        return None  # 비슷한 변화가 두 번 이상 → 어느 쪽인지 모름
+    return cand[0][1]
 
 
 def _minute_change(
@@ -120,6 +213,20 @@ def _minute_change(
     if best_d < MINUTE_RATIO * median(others):
         return None, [], "분 바뀜이 보통 초 바뀜과 구분되지 않음"
     return best_t, [t for t, _ in ticks], "ok"
+
+
+def _minute_change_ticks(
+    diffs: list[tuple[float, float]],
+) -> tuple[None, list[float], str]:
+    """초가 바뀐 프레임 시각들만 (분 바뀜은 고르지 않음)."""
+    if not diffs:
+        return None, [], "프레임 없음"
+    vals = np.array([d for _, d in diffs])
+    thr = max(3.0, 4.0 * float(np.median(vals)))
+    ticks = [t for t, d in diffs if d > thr]
+    if len(ticks) < MIN_SECOND_TICKS:
+        return None, [], f"초 바뀜 {len(ticks)}번뿐"
+    return None, ticks, "ok"
 
 
 def _tick_error_ms(
@@ -182,8 +289,15 @@ def measure_video_delay(
                 continue
             tries += 1
             scans = _scan(cap, v_pred - SEARCH_BEFORE_MS, v_pred + SEARCH_AFTER_MS)
+            zone = scans.pop(MINUTE_ZONE, [])
             for lay, diffs in scans.items():
                 t, ticks, why = _minute_change(diffs)
+                if lay == "replay" and ticks == [] and zone:
+                    # 초 바뀜은 보이는데 분 바뀜을 크기로 못 가른 경우 → 분 숫자 영역으로
+                    _, ticks2, _ = _minute_change_ticks(diffs)
+                    tz = _minute_from_zone(zone, ticks2)
+                    if tz is not None and ticks2:
+                        t, ticks, why = tz, ticks2, "ok (분 숫자 영역)"
                 delay = None
                 g_pred = None if t is None else timeline.game_ms(t)
                 if g_pred is not None:

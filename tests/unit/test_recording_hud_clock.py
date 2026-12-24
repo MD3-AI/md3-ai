@@ -4,7 +4,13 @@ import cv2
 import numpy as np
 import pytest
 
-from chronos.recording.hud_clock import clock_region, measure_video_delay
+from chronos.recording.hud_clock import (
+    _minute_from_zone,
+    _minute_glyph,
+    _stable_glyph_changes,
+    clock_region,
+    measure_video_delay,
+)
 from chronos.recording.timeline import SessionTimeline
 
 W, H, FPS = 960, 540, 10
@@ -84,3 +90,35 @@ def test_clock_region_scales_with_height(w, h):
     assert x0 < w / 2 < x1 and h * 0.06 < y0 < y1 < h * 0.1
     with pytest.raises(ValueError):
         clock_region(w, h, "spectator")
+
+
+def _clock_bits(minute_glyph_h: int, shift: int = 0) -> np.ndarray:
+    """'0M:SS' 모양 이진 이미지: 글자 5개(열 묶음). minute_glyph_h 로 분 글자 모양을 바꾼다."""
+    img = np.zeros((14, 50), np.float32)
+    for i, (a, b) in enumerate([(2, 8), (10, 16), (19, 20), (23, 29), (32, 38)]):
+        h = minute_glyph_h if i == 1 else 10
+        img[2 : 2 + h, a + shift : b + shift] = 255
+    return img
+
+
+def test_minute_glyph_change_survives_centering_shift_and_flicker():
+    # 2026-12-24 실제 리플레이: 분 바뀜이 초 바뀜보다 크지 않고, 글자가 좌우로 밀리고,
+    # 0.5초쯤 바뀌었다 돌아오는 잡음이 있었다 → 1.5초 넘게 유지된 분 글자 변화만 고른다
+    glyphs = []
+    for i in range(150):  # 30fps, 5초
+        t = i * 33.3
+        h = 6 if i < 90 else 12  # 3초에 분이 바뀜
+        if 20 <= i < 36:  # 0.53초 동안만 바뀐 잡음
+            h = 3
+        g = _minute_glyph(_clock_bits(h, shift=i % 2))  # 매 프레임 1px 밀림
+        assert g is not None
+        glyphs.append((t, g))
+    changes = _stable_glyph_changes(glyphs)
+    assert [round(t) for t, _ in changes] == [round(90 * 33.3)]
+    assert _minute_from_zone(changes) == pytest.approx(90 * 33.3)
+
+
+def test_minute_glyph_ignores_background_blobs():
+    img = _clock_bits(6)
+    img[0:2, 44:48] = 255  # 여섯 번째 묶음 → 글자 수가 안 맞으면 버림
+    assert _minute_glyph(img) is None
