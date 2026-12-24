@@ -41,6 +41,15 @@
 - 화면 끝에서 잘린 체력바는 보이는 부분만 박스, 메모에 `hard_case`.
 - 겹친 체력바는 각각 따로 박스 (가려진 쪽도 짐작되는 범위로), 메모에 `overlap`.
 
+## YOLO 내보내기
+
+1. Label Studio 프로젝트를 JSON 으로 내보낸다 (작업 목록 → Export → JSON, 또는 API).
+2. `python scripts/export_hp_bar_yolo.py <내보내기.json> --val-sessions <세션> --test-sessions <세션>`
+   - 클래스: `0 self_hp_bar`, `1 ally_hp_bar`, `2 enemy_hp_bar`. 화면 표시 이름(나/팀/상대)으로 저장된 라벨도 맞춘다.
+   - 점은 고정 크기 박스로, 박스는 그대로. `모름` 라벨이나 `not_in_game` 메모가 있는 그림은 뺀다. 라벨이 없는 그림은 빈 txt(체력바 없는 그림)로 넣는다.
+   - 결과: `<artifact_root>/vision/datasets/<이름>/` 에 `images/`, `labels/`, `dataset.yaml`, `manifest.json`(원본 해시·나누기·개수·데이터 정책).
+   - 경기가 3개 미만이면 세션 단위로 못 나눈다. 그때만 `--split-by fight`(교전 단위, 점수가 부풀 수 있어 참고용).
+
 ## 나누기
 
 - 학습·검증·평가는 **세션(경기) 단위**로 나눈다 (`manifest.json` 의 `session_id`). 같은 경기 프레임이 섞이면 성능이 부풀려진다.

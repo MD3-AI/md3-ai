@@ -119,6 +119,9 @@ def _in_ui_zone(x: int, yc: int, w_img: int, h_img: int, p: HealthBarParams) -> 
     # 미니맵 바로 위 초상화 줄: 실측(1920x1080) 채움 시작 x 1701~1779, 가운데 y 738
     if x > 0.87 * w_img and 0.66 * h_img < yc < 0.72 * h_img:
         return True
+    # 왼쪽 위 UI(팀 초상화 옆 스펠·아이템 아이콘): 실측(1920x1080) 채움 시작 x 129~236, 가운데 y 70~230
+    if x < 0.13 * w_img and yc < 0.25 * h_img:
+        return True
     return x < 0.33 * w_img and 0.45 * h_img < yc < 0.68 * h_img  # 채팅창
 
 
