@@ -271,7 +271,37 @@ def test_build_command_default_is_wgc_game_window(tmp_path):
     assert "+frag_keyframe+empty_moov+default_base_moof" in cmd
 
 
-def test_wgc_start_failure_falls_back_to_ddagrab(tmp_path):
+def _dead_then_alive_popen(cmds):
+    class Dead:
+        stdin = None
+
+        def poll(self):
+            return 1  # 창을 못 찾아 바로 끝남
+
+    class Alive(Dead):
+        def poll(self):
+            return None
+
+    def popen(cmd, _log):
+        cmds.append(cmd)
+        return Dead() if len(cmds) == 1 else Alive()
+
+    return popen
+
+
+def test_wgc_start_failure_stops_instead_of_full_monitor(tmp_path):
+    # 기본: 롤 창 캡처가 안 되면 모니터 전체(알트탭한 다른 창까지)로 바꾸지 않고 멈춘다
+    cmds = []
+    cap = FfmpegCapture(
+        CaptureConfig(), tmp_path / "v.mp4", tmp_path / "f.log", lambda: 5,
+        ffmpeg="ffmpeg", popen=_dead_then_alive_popen(cmds), sleep=lambda _s: None,
+    )  # fmt: skip
+    with pytest.raises(RuntimeError, match="WGC"):
+        cap.start()
+    assert len(cmds) == 1 and cmds[0][cmds[0].index("-i") + 1].startswith("gfxcapture=")
+
+
+def test_wgc_start_failure_falls_back_to_ddagrab_only_if_allowed(tmp_path):
     cmds = []
 
     class Dead:
@@ -289,8 +319,8 @@ def test_wgc_start_failure_falls_back_to_ddagrab(tmp_path):
         return Dead() if len(cmds) == 1 else Alive()
 
     cap = FfmpegCapture(
-        CaptureConfig(), tmp_path / "v.mp4", tmp_path / "f.log", lambda: 5,
-        ffmpeg="ffmpeg", popen=popen, sleep=lambda _s: None,
+        CaptureConfig(allow_monitor_fallback=True), tmp_path / "v.mp4", tmp_path / "f.log",
+        lambda: 5, ffmpeg="ffmpeg", popen=popen, sleep=lambda _s: None,
     )  # fmt: skip
     cap.start()
     assert cmds[0][cmds[0].index("-i") + 1].startswith("gfxcapture=")

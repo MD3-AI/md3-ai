@@ -329,7 +329,7 @@ def measure_delay(
         return None, None, {"note": "영상 없음", "checks": []}
     tl0 = SessionTimeline.from_files(session_dir, start)  # 지연 0 으로 예측
     r = measure_video_delay(video, tl0)
-    info = {"note": r.note, "checks": r.checks}
+    info = {"note": r.note, "checks": r.checks, "layout": r.layout}
     if r.delay_ms is None:
         return None, None, info
     return r.delay_ms, "hud_clock", info

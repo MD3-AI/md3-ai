@@ -12,11 +12,12 @@ TRUE_DELAY_MS = 2300  # 영상 0초가 녹화기 기준보다 2.3초 늦음
 OFFSET_MS = -30_000  # 지연 0 으로 볼 때 게임 시각 = 영상 시각 - 30초
 
 
-def _write_clock_video(path, start_ms, end_ms, *, draw_clock=True):
-    """오른쪽 위에 게임 시계(분:초)를 그린 영상. 실제 게임 시각 = 영상 + OFFSET + 지연."""
+def _write_clock_video(path, start_ms, end_ms, *, draw_clock=True, layout="live"):
+    """게임 시계(분:초)를 그린 영상 (live: 오른쪽 위, replay: 위쪽 가운데).
+    실제 게임 시각 = 영상 + OFFSET + 지연."""
     vw = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"mp4v"), FPS, (W, H))
     assert vw.isOpened()
-    _, _, x1, y1 = clock_region(W, H)
+    x0, _, x1, y1 = clock_region(W, H, layout)
     for i in range(int((end_ms - start_ms) * FPS / 1000)):
         v = start_ms + i * 1000 / FPS
         img = np.full((H, W, 3), 40, np.uint8)
@@ -24,8 +25,9 @@ def _write_clock_video(path, start_ms, end_ms, *, draw_clock=True):
         if draw_clock:
             text = f"{g // 60000:02d}:{(g // 1000) % 60:02d}"
             (tw, _), _ = cv2.getTextSize(text, cv2.FONT_HERSHEY_PLAIN, 0.9, 1)
-            # 시계 끝을 영역 오른쪽 끝에 맞춘다 (실제 HUD 처럼 오른쪽 정렬)
-            cv2.putText(img, text, (x1 - tw - 1, y1 - 2), cv2.FONT_HERSHEY_PLAIN, 0.9,
+            # live 는 오른쪽 정렬(실제 HUD 처럼), replay 는 가운데 정렬
+            x = x1 - tw - 1 if layout == "live" else (x0 + x1 - tw) // 2
+            cv2.putText(img, text, (x, y1 - 2), cv2.FONT_HERSHEY_PLAIN, 0.9,
                         (230, 230, 230), 1, cv2.LINE_AA)  # fmt: skip
         vw.write(img)
     vw.release()
@@ -43,7 +45,16 @@ def test_measures_start_delay_from_minute_change(tmp_path):
     r = measure_video_delay(video, _timeline())
     assert r.delay_ms is not None, r
     assert abs(r.delay_ms - TRUE_DELAY_MS) <= 1000 / FPS + 1
-    assert r.note == "ok"
+    assert r.note == "ok" and r.layout == "live"
+
+
+def test_measures_start_delay_from_replay_clock(tmp_path):
+    video = tmp_path / "v.mp4"
+    _write_clock_video(video, 0, 165_000, layout="replay")
+    r = measure_video_delay(video, _timeline())
+    assert r.delay_ms is not None, r
+    assert abs(r.delay_ms - TRUE_DELAY_MS) <= 1000 / FPS + 1
+    assert r.layout == "replay"
 
 
 def test_no_clock_on_screen_gives_none(tmp_path):
@@ -69,3 +80,7 @@ def test_delay_shifts_timeline():
 def test_clock_region_scales_with_height(w, h):
     x0, y0, x1, y1 = clock_region(w, h)
     assert 0 < x0 < x1 <= w and 0 <= y0 < y1 < h * 0.05
+    x0, y0, x1, y1 = clock_region(w, h, "replay")
+    assert x0 < w / 2 < x1 and h * 0.06 < y0 < y1 < h * 0.1
+    with pytest.raises(ValueError):
+        clock_region(w, h, "spectator")

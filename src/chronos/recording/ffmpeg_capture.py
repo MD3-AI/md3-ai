@@ -7,7 +7,11 @@
   같은 프레임이 최대 2초씩 반복됐다(복사 프레임 54%, 실효 13.9fps).
   WGC 로 바꿔도 같은 끊김이 남았다(rec_..._6ad2). 심한 끊김은 GPU 사용률 합계가 96~100% 일 때만
   나왔고, FFmpeg 의 GPU 우선순위를 HIGH 로 올려도 나아지지 않았다. 즉 캡처 방식보다 GPU 여유가 문제다.
-  WGC 가 시작하자마자 죽으면 ddagrab 으로 자동 전환한다.
+  WGC 가 시작하자마자 죽으면 **녹화를 멈춘다** (2026-12-24 사용자 결정: 롤 창만 녹화).
+  모니터 전체로 바꾸면 알트탭한 다른 창(메신저·브라우저 등)이 찍히기 때문이다.
+  `allow_monitor_fallback=True` 일 때만 ddagrab 으로 바꾼다.
+- 게임 창 캡처는 다른 창이 게임 위를 덮어도 게임 창 내용만 찍는다. 게임이 최소화되면
+  화면이 멈추거나 검게 나온다 (다른 창은 안 찍힘).
 
 우리 코드는 FFmpeg 를 하위 프로세스로 켜고 끈다. 게임에는 아무것도 하지 않는다.
 - 시작: `ffmpeg -f lavfi -i ddagrab=... -c:v h264_nvenc ... video.mp4`
@@ -44,6 +48,9 @@ class CaptureConfig:
         None  # x, y, 너비, 높이 (None = 모니터 전체)
     )
     draw_mouse: bool = True
+    allow_monitor_fallback: bool = (
+        False  # WGC 실패 시 모니터 전체 녹화 허용 (기본 금지)
+    )
     quality: int = 23  # nvenc -cq / x264 -crf (낮을수록 고화질)
 
 
@@ -309,7 +316,7 @@ class FfmpegCapture:
     popen: Callable[[list[str], IO[bytes]], Process] = _popen
     started_t_ms: int | None = None
     warnings: list[str] = field(default_factory=list)
-    startup_check_s: float = 2.0  # wgc 가 이 시간 안에 죽으면 ddagrab 으로 바꾼다
+    startup_check_s: float = 2.0  # wgc 가 이 시간 안에 죽으면 시작 실패로 본다
     sleep: Callable[[float], None] = time.sleep
     _proc: Process | None = None
     _log: IO[bytes] | None = None
@@ -326,10 +333,16 @@ class FfmpegCapture:
         self._proc = self.popen(build_command(exe, self.cfg, self.out_path), self._log)
         self.started_t_ms = self.clock_ms()
         if self.cfg.source == "wgc":
-            # 창을 못 찾거나 WGC 를 못 쓰는 PC 면 FFmpeg 가 곧바로 끝난다 → 모니터 캡처로 다시 시작
+            # 창을 못 찾거나 WGC 를 못 쓰는 PC 면 FFmpeg 가 곧바로 끝난다
             self.sleep(self.startup_check_s)
             if self._proc.poll() is not None:
                 self._log.close()
+                if not self.cfg.allow_monitor_fallback:
+                    raise RuntimeError(
+                        "게임 창 캡처(WGC) 시작 실패: 롤 창이 없거나 이 PC 가 WGC 를 못 씀. "
+                        "다른 창이 찍히지 않도록 모니터 전체 녹화로 바꾸지 않음 "
+                        "(ffmpeg.log 확인, 허용하려면 allow_monitor_fallback=True)"
+                    )
                 self.warnings.append(
                     "WGC(게임 창) 캡처 시작 실패 → ddagrab(모니터 전체)로 전환. 끊김이 생길 수 있음"
                 )

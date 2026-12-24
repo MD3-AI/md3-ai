@@ -12,9 +12,14 @@
   변화가 가장 큰 프레임을 찾는다. 예측과 실제의 차이가 지연이다.
 - 닉네임 등 다른 글자는 보지 않는다. 시계 영역만 잘라 차이만 계산한다.
 
+시계 위치 (1920×1080 기준, 화면 높이에 비례):
+- live: 직접 플레이 화면, 오른쪽 위.
+- replay: 리플레이 화면, 위쪽 가운데 점수판 아래 (2026-12-24 실제 리플레이에서 1초마다 바뀌는
+  칸을 자동으로 찾고 시계 부분만 잘라 확인). 두 위치를 영상 한 번 읽을 때 같이 보고,
+  잰 값이 서로 맞는 개수가 많은 쪽을 쓴다.
+
 제한:
-- 기본 HUD 배치(시계가 오른쪽 위)를 가정한다. 화면 비율·HUD 크기가 다르면 못 찾을 수 있고,
-  그때는 None 을 돌려준다 (지연 0 으로 둔 채 경고).
+- HUD 크기·화면 비율이 다르면 못 찾을 수 있고, 그때는 None 을 돌려준다 (지연 0 으로 둔 채 경고).
 - 프레임 간격(30fps 면 33ms)보다 정밀하지 않다.
 """
 
@@ -41,31 +46,43 @@ TICK_ERR_MS = (
 MAX_TRIES = 6  # 분 경계를 최대 몇 개까지 볼지
 
 
+LAYOUTS = ("live", "replay")
+REPLAY_DIGIT_MIN = 150  # 리플레이 시계 숫자로 볼 밝기 (회색 0~255)
+
+
 @dataclass
 class HudClockResult:
     delay_ms: float | None  # 영상 0초가 video_start_t_ms 보다 늦은 정도
     checks: list[dict] = field(default_factory=list)  # 분 경계마다 잰 결과
     note: str = ""
+    layout: str | None = None  # 시계를 찾은 위치 (live / replay)
 
 
-def clock_region(width: int, height: int) -> tuple[int, int, int, int]:
-    """시계 숫자 영역 (x0, y0, x1, y1). 1920×1080 기준 오른쪽 위, 화면 높이에 비례."""
+def clock_region(
+    width: int, height: int, layout: str = "live"
+) -> tuple[int, int, int, int]:
+    """시계 숫자 영역 (x0, y0, x1, y1). 1920×1080 기준, 화면 높이에 비례."""
     s = height / 1080
-    return (
-        width - round(75 * s),
-        round(4 * s),
-        width - round(12 * s),
-        round(30 * s),
-    )
+    if layout == "live":  # 오른쪽 위
+        return (
+            width - round(75 * s),
+            round(4 * s),
+            width - round(12 * s),
+            round(30 * s),
+        )
+    if layout == "replay":  # 위쪽 가운데 (실측 숫자 x 946~986, y 78~91)
+        c = width // 2
+        return (c - round(24 * s), round(74 * s), c + round(32 * s), round(95 * s))
+    raise ValueError(f"알 수 없는 시계 위치: {layout}")
 
 
 def _scan(
-    cap: cv2.VideoCapture, start_ms: int, end_ms: int
-) -> list[tuple[float, float]]:
-    """[start, end] 영상 구간을 차례로 읽어 (프레임 시각 ms, 시계 영역 변화량) 목록."""
+    cap: cv2.VideoCapture, start_ms: int, end_ms: int, layouts=LAYOUTS
+) -> dict[str, list[tuple[float, float]]]:
+    """[start, end] 영상 구간을 한 번 읽어 위치별 (프레임 시각 ms, 시계 영역 변화량) 목록."""
     cap.set(cv2.CAP_PROP_POS_MSEC, max(0, start_ms))
-    out: list[tuple[float, float]] = []
-    prev = None
+    out: dict[str, list[tuple[float, float]]] = {k: [] for k in layouts}
+    prev: dict[str, np.ndarray] = {}
     while True:
         ok, frame = cap.read()
         if not ok or frame is None:
@@ -73,11 +90,17 @@ def _scan(
         t = float(cap.get(cv2.CAP_PROP_POS_MSEC))  # 방금 읽은 프레임의 실제 시각
         if t > end_ms:
             break
-        x0, y0, x1, y1 = clock_region(frame.shape[1], frame.shape[0])
-        crop = cv2.cvtColor(frame[y0:y1, x0:x1], cv2.COLOR_BGR2GRAY).astype(np.float32)
-        if prev is not None and t >= start_ms:
-            out.append((t, float(np.abs(crop - prev).mean())))
-        prev = crop
+        for k in layouts:
+            x0, y0, x1, y1 = clock_region(frame.shape[1], frame.shape[0], k)
+            crop = cv2.cvtColor(frame[y0:y1, x0:x1], cv2.COLOR_BGR2GRAY)
+            if k == "replay":
+                # 리플레이 시계 뒤로 게임 화면이 비쳐 움직인다 → 밝은 숫자 픽셀만 비교
+                # (실측: 회색 그대로면 1분에 120~157번 '바뀜', 숫자만 보면 60번)
+                crop = (crop > REPLAY_DIGIT_MIN).astype(np.uint8) * 255
+            crop = crop.astype(np.float32)
+            if k in prev and t >= start_ms:
+                out[k].append((t, float(np.abs(crop - prev[k]).mean())))
+            prev[k] = crop
     return out
 
 
@@ -139,34 +162,50 @@ def measure_video_delay(
     if not cap.isOpened():
         return HudClockResult(None, note="영상을 열 수 없음")
     checks: list[dict] = []
+
+    def found_in(layout: str) -> list[float]:
+        return [
+            c["delay_ms"]
+            for c in checks
+            if c["layout"] == layout and c["delay_ms"] is not None
+        ]
+
     try:
+        tries = 0
         for k in mids:
-            found = [c["delay_ms"] for c in checks if c["delay_ms"] is not None]
-            if len(_agreeing(found)) >= boundaries or len(checks) >= MAX_TRIES:
+            done = any(len(_agreeing(found_in(lay))) >= boundaries for lay in LAYOUTS)
+            if done or tries >= MAX_TRIES:
                 break
             g = k * MINUTE_MS
             v_pred = timeline.video_ms(g)
             if v_pred is None:
                 continue
-            t, ticks, why = _minute_change(
-                _scan(cap, v_pred - SEARCH_BEFORE_MS, v_pred + SEARCH_AFTER_MS)
-            )
-            delay = None
-            g_pred = None if t is None else timeline.game_ms(t)
-            if g_pred is not None:
-                delay = float(g - g_pred)
-                err = _tick_error_ms(ticks, timeline, delay)
-                if err is None or err > TICK_ERR_MS:
-                    why = f"초 바뀜과 안 맞음 (오차 {err}ms, 다른 화면 변화로 봄)"
-                    delay = None
-            checks.append({"game_minute": k, "delay_ms": delay, "why": why})
+            tries += 1
+            scans = _scan(cap, v_pred - SEARCH_BEFORE_MS, v_pred + SEARCH_AFTER_MS)
+            for lay, diffs in scans.items():
+                t, ticks, why = _minute_change(diffs)
+                delay = None
+                g_pred = None if t is None else timeline.game_ms(t)
+                if g_pred is not None:
+                    delay = float(g - g_pred)
+                    err = _tick_error_ms(ticks, timeline, delay)
+                    if err is None or err > TICK_ERR_MS:
+                        why = f"초 바뀜과 안 맞음 (오차 {err}ms, 다른 화면 변화로 봄)"
+                        delay = None
+                checks.append(
+                    {"game_minute": k, "layout": lay, "delay_ms": delay, "why": why}
+                )
     finally:
         cap.release()
-    found = [c["delay_ms"] for c in checks if c["delay_ms"] is not None]
+    # 잰 값이 서로 맞는 개수가 가장 많은 위치를 쓴다
+    layout = max(
+        LAYOUTS, key=lambda lay: (len(_agreeing(found_in(lay))), len(found_in(lay)))
+    )
+    found = found_in(layout)
     if not found:
         return HudClockResult(None, checks, "분 경계를 하나도 못 찾음")
     group = _agreeing(found)
     if len(found) > 1 and len(group) < 2:
-        return HudClockResult(None, checks, "잰 값끼리 맞지 않음")
+        return HudClockResult(None, checks, "잰 값끼리 맞지 않음", layout)
     note = "ok" if len(group) >= 2 else "분 경계 1개로만 잼"
-    return HudClockResult(round(median(group), 1), checks, note)
+    return HudClockResult(round(median(group), 1), checks, note, layout)

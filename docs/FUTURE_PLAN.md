@@ -222,3 +222,22 @@ C2 진행 상황(2026-12-21): Replay API 존재, 켜는 법, 재생 조종·녹�
 - Riot Developer Policies: https://developer.riotgames.com/policies/general
 - League of Legends Patch 26.21 Notes: https://leagueoflegends.com/en-us/news/game-updates/league-of-legends-patch-26-21-notes
 - Sheep Esports, "Riot explain League replays restrictions in new anti-cheat update" (2026-10-07)
+
+## 10. 2026-12-24 리플레이 자동 제어 확인 결과 (A, 이 PC · 패치 16.24)
+
+본인 경기 1판(소환사의 협곡, 16분)으로 확인했다. 조작한 것은 **끝난 경기의 리플레이 화면**뿐이다.
+
+| 항목 | 방법 | 결과 |
+|---|---|---|
+| 리플레이 자동 실행 | LCU(클라이언트 내부 API, 비공식) `POST /lol-replays/v1/rofls/{gameId}/download` → `/watch` | **됨.** 다운로드 후 2초 안에 실행 |
+| 로그인 계정·내 챔피언 | LCU `current-summoner` + `match-history/v1/games/{gameId}` | **됨.** (이름은 출력·저장 안 함) |
+| 카메라를 내 챔피언에 고정 | Replay API `POST /replay/render {selectionName: 챔피언 alias, cameraAttached: true}` | **됨** |
+| 재생 시각·정지·배속·이동 | Replay API `/replay/playback` | 읽기·이동 **됨** |
+| 게임 자체 녹화 | Replay API `/replay/recording` (webm, 시작·끝 게임 시각 지정) | **됨** (14초 시험) |
+| 팀 시야 고르기 | Replay API `render.fogOfWar` | **안 됨.** 켜기/끄기 하나뿐(설명 "Display fog of war"). 기본 상태는 '둘 다 보임'인데도 `fogOfWar=true` 로 나온다 → API 값만 믿으면 안 됨 |
+| 팀 시야 고르기 (대안) | 리플레이 창에 키 입력 `F1`(블루) · `F2`(레드) · `F3`(둘 다) | **됨** (화면 눈 확인 + 미니맵 밝기). 키를 누르면 카메라가 옮겨져서 다시 고정해야 함 |
+| 시야 자동 확인 | 미니맵 두 진영 구석 밝기 비교 (상대 진영 쪽이 안개로 어두움) | 가능성 확인, **기준값 미측정** |
+
+- 결정(A, 2026-12-24): 재생 전에 볼 챔피언(기본: 나)을 고르고, 그 팀 시야를 키 입력으로 맞춘다. 시야 확인이 '둘 다'·애매면 학습 제외.
+- **합의 필요(B):** LCU(비공식 통로)와 리플레이 창 키 입력을 우리 앱 기능으로 쓰는 것. 공개 전 Riot 문의 대상. 실패하면 사용자가 직접 실행·선택하는 경로를 남긴다.
+- 리플레이 녹화의 시간 맞추기: Live Client 게임 시각이 리플레이에서는 화면 시계와 구간마다 약 3초 어긋났다(rec_…_283b). 리플레이 모드는 Replay API 재생 시각을 기준으로 쓴다.
