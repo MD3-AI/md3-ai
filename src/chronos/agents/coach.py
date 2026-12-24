@@ -11,6 +11,12 @@ from chronos.analysis import (
     HOLD_NO_ENEMY_OBSERVATION,
     HOLD_VISION_UNAVAILABLE,
 )
+from chronos.analysis.session_rules import (
+    HOLD_NO_CLEAR_RISK,
+    HOLD_NO_ENEMY_ON_SCREEN,
+    HOLD_SCREEN,
+    find_signals,
+)
 from chronos.schemas import (
     ConfidenceLevel,
     Evidence,
@@ -26,6 +32,12 @@ HOLD_TEXT = {
     HOLD_ENEMY_COUNT_LOWER_BOUND: "화면에 보인 적은 전체 인원의 일부일 수 있어요. 인원 우세를 단정하기 어려워요.",
 }
 ACTIONS = {"wait_for_allies": "아군 합류 기다리기", "disengage": "안전한 쪽으로 빠지기"}
+SESSION_ACTIONS = {**ACTIONS, "keep_distance": "거리를 두고 싸우기"}
+SESSION_HOLD_TEXT = {
+    HOLD_SCREEN: "판단 직전 화면에서 내 주변 인원을 확인할 수 없어 판단을 보류해요.",
+    HOLD_NO_ENEMY_ON_SCREEN: "판단 직전 화면에 적이 보이지 않았어요. 적이 없었다는 뜻은 아니에요.",
+    HOLD_NO_CLEAR_RISK: "화면과 체력 기록만으로는 뚜렷한 위험 신호를 찾지 못했어요.",
+}
 ZONES = {"river": "강가", "dragon_pit": "드래곤 둥지"}
 
 
@@ -137,4 +149,57 @@ def build_card(
         mode="compare",
         choices=choices,
         message=f"근처 아군은 {ally}명이고 확인된 적은 최소 {enemy}명이에요. 아군이 합류할 때까지 안전하게 기다릴 수 있을까요? 퇴로도 함께 확인하세요.",
+    )
+
+
+def build_session_card(
+    report: SceneReport, features: FeatureSet, evidence: Mapping[str, Evidence]
+) -> CoachingCard:
+    """녹화 장면 카드. 문장의 숫자는 인용한 근거에 같은 값이 있을 때만 쓴다."""
+    if (report.scene_id, report.decision_ms) != (features.scene_id, features.cutoff_ms):
+        raise ValueError("장면 또는 판단 시점 불일치")
+    violations = validate_scene_report_evidence(report, evidence)
+    if violations:
+        raise ValueError(violations)
+    base = {
+        "scene_id": report.scene_id,
+        "decision_ms": report.decision_ms,
+        "location": "위치 미확인",
+        "participants": report.whose_action,
+    }
+    if report.judgment_held:
+        text = SESSION_HOLD_TEXT.get(
+            report.hold_reason, "현재 근거로는 대안을 비교하기 어려워요."
+        )
+        return CoachingCard(**base, mode="hold", message=text, choices=[])
+
+    values = features.features
+    cited = [evidence[i].payload for i in report.alternatives[0].evidence_ids]
+    signals = find_signals(values)
+    names = {
+        "low_health": ("self_health_ratio",),
+        "rapid_drop": ("self_health_drop",),
+        "outnumbered": ("screen_ally_count", "screen_enemy_count"),
+    }
+    for signal in signals:
+        for key in names[signal]:
+            if not any(p.get(key) == values[key] for p in cited):
+                raise ValueError(f"근거와 다른 값: {key}")
+    return CoachingCard(
+        **base,
+        mode="compare",
+        message=", ".join(signals.values())
+        + ". 화면에 보인 정보만 기준이에요. 이때 고를 수 있었던 행동을 비교해 보세요.",
+        choices=[
+            Choice(
+                action=alt.action,
+                title=SESSION_ACTIONS[alt.action],
+                conditions=alt.conditions,
+                benefit=alt.expected_effect,
+                tradeoffs=alt.tradeoffs,
+                confidence=alt.confidence,
+                evidence_ids=alt.evidence_ids,
+            )
+            for alt in report.alternatives
+        ],
     )

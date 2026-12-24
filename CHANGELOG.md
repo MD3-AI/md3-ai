@@ -4,6 +4,14 @@
 
 ## 2026-12-24
 
+### 이종수(B) · 녹화 경기 코칭 연결: 사망 장면 선정, 화면 인원수, 규칙, 정답표 채점
+
+- **변경 내용** — 내 사망 장면 선정(`preprocessing/scene_selection.py`), 체력바 탐지기 공통 인터페이스와 YOLO 어댑터(`vision/yolo_health_bars.py`), 판단 직전 화면 인원수(`vision/screen_observation.py`), 체력·인원 규칙(`analysis/session_rules.py`), 전체 실행(`pipeline/recorded.py`), 정답표 페이지와 채점(`evaluation/`, `scripts/make_label_page.py`, `scripts/score_coach.py`)을 추가했다. 사용법은 [녹화 경기 코칭](docs/RECORDED_COACHING.md).
+- **이유** — 분석이 합성 데이터만 읽어 실제 화면을 보고 조언할 수 없었고, 조언이 맞는지 잴 방법도 없었다.
+- **검증** — 전체 테스트 255개 통과(세 묶음으로 나눠 실행). 정답표 페이지는 Edge에서 입력·저장까지 확인했다. 변경 파일 `ruff` 통과. 평가 37장에서 적 인원수 일치는 색 규칙 0.514, YOLO 0.811([실험 기록](docs/vision/experiments/2026-12-24_screen_count_rule_vs_yolo.md), 경기 1개라 **참고용**). 라벨 화면을 이어 붙인 임시 영상 6개로 전체 실행을 확인했다. **실제 녹화 한 판은 미검증**이며, 죽는 순간 본인 체력이 0으로 기록되는지도 확인하지 않았다.
+- **팀원 확인** — **합의 필요 (A):** ① A 담당 `vision/`·`features/`·`analysis/`에 새 파일을 추가했다(기존 파일과 `schemas/` 변경 없음). ② Ultralytics를 분석 실행에도 쓸지. ③ 사망 장면의 끝을 "판단 5초 후" 대신 "사망 5초 후"로 두었다. ④ 녹화할 때 내 챔피언도 저장하면 추측이 필요 없다. ⑤ 평가 37장은 이번 비교에 썼다.
+- **다음 작업** — 공동: 새 경기 2~3판 녹화, 정답표를 따로 작성해 비교. B: 실제 녹화로 전체 실행 확인 후 규칙 기준값 조정.
+
 ### ODK2 · 리플레이 화면 시계 위치 지원, 롤 창만 녹화(모니터 전체 자동 전환 금지), 리플레이 자동 제어 확인
 
 - **변경 내용** — `recording/hud_clock.py`: 시계 위치 두 곳(직접 플레이 오른쪽 위 · 리플레이 위쪽 가운데)을 영상 한 번 읽을 때 같이 보고, 잰 값이 더 잘 맞는 쪽을 쓴다(`HudClockResult.layout`). 리플레이 시계는 뒤로 게임 화면이 비쳐 밝은 숫자 픽셀만 비교. `clock_region(w, h, layout="live")` 기본값이 예전과 같아 기존 호출 영향 없음. `recording/ffmpeg_capture.py`: 게임 창 캡처(WGC)가 시작에 실패하면 모니터 전체(ddagrab)로 조용히 바꾸지 않고 녹화를 멈춘다(`allow_monitor_fallback=True` 일 때만 전환). `docs/FUTURE_PLAN.md` 10장: LCU·Replay API 리플레이 자동 제어 확인 결과.
