@@ -4,6 +4,15 @@
 
 ## 2026-12-24
 
+### 이종수(B) · 실제 녹화 2판 첫 실행, 시계 오판 수정, AI 설명 화면 표시
+
+- **변경 내용** — `preprocessing/synchronizer.py`: ① 1초 간격에 맞는 변화만 초 바뀜으로 본다. ② 리플레이 녹화는 위쪽 가운데 시계를 본다(ODK2 제안 반영). `pipeline/recorded.py`: 본인 시점이 아닌 녹화는 보류한다. `frontend/index.html`: 모델이 쓴 설명이 검사를 통과하면 선택지 아래 "쉬운 설명"으로 보여 준다.
+- **이유** — 실제 녹화에서 화면 효과를 분 바뀜으로 잘못 골라, 17ms밖에 안 어긋난 구간을 1초 넘게 어긋났다고 보류했다. 리플레이는 체력바 색의 뜻이 달라 지금 규칙으로 분석하면 아군과 적이 뒤바뀔 수 있다.
+- **검증** — 전체 테스트 307개 통과(새 시험 10개), 변경한 Python 파일 `ruff` 통과, Chrome 화면 점검 통과(모의 응답). 실제 녹화 2판: 분 경계 통과 23/26 → 26/26, 최대 오차 483ms → 17ms, 보류 구간 2 → 0. **리플레이 시계는 합성 영상으로만 확인했다**(이 PC에 rec-0.3 리플레이 녹화 없음).
+- **결과** — 사망 8번 중 7장면을 분석했고(최대 5장면 제한으로 1개 제외) 모두 판단 보류. 판단 시점별 비교는 [녹화 경기 코칭](docs/RECORDED_COACHING.md)에 적었다. 기준값은 바꾸지 않았다.
+- **팀원 확인** — `schemas/`와 A 담당 코드 변경 없음. `hud_clock.py`의 내부 함수 `_scan`, `_minute_change_ticks`, `_minute_from_zone`을 불러 쓰므로 이름이나 결과 모양을 바꿀 때 알려 주세요. rec-0.3 리플레이 녹화로 `python -m chronos.preprocessing.synchronizer <세션 폴더>`를 한 번 돌려 봐 주세요.
+- **다음 작업** — 공동: 7장면의 판단 시점을 따로 적어 비교하고 10초 기준 결정. B: 리플레이 체력바 색(팀 기준) 지원 검토.
+
 ### ODK2 · 리플레이 모드: 최근 경기 자동 실행, 고른 챔피언 팀 시야로 녹화, 자동 종료
 
 - **변경 내용** — 리플레이 모드를 추가했다: `recording/lcu.py`(롤 클라이언트로 최근 경기·참가자·리플레이 받기/실행), `recording/replay_api.py`(공식 Replay API: 재생·카메라·게임 자체 녹화), `recording/replay_keys.py`(리플레이 창에 F1/F2 팀 시야 키, 녹화 뒤 창 닫기), `recording/replay_mode.py`(전체 흐름과 명령 `--game-id … --follow me --start 300 --minutes 3`). 녹화 형식을 rec-0.3으로 올렸다(`capture_mode` team_fog_replay/observer_replay/unknown, `replay` 정보, 이벤트 출처 `replay_api`). 시야는 사람이 화면으로 확인하기 전까지 `unknown`이고, 관전(둘 다 보임) 영상은 학습 금지로 막았다. 리플레이 화면 시계는 분의 일의 자리 글자 모양으로 분 경계를 찾는다(`hud_clock.py`). `live_client.py`에서 모르는 Riot ID가 저장될 수 있던 문제를 고쳤다.

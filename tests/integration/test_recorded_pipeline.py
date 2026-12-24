@@ -13,7 +13,7 @@ from chronos.paths import ROOT
 from chronos.pipeline import recorded
 from chronos.preprocessing.synchronizer import MinuteCheck, Span, SyncResult
 from chronos.recording.synthetic import write_synthetic_session
-from chronos.schemas import Evidence, FeatureSet, SceneReport, SyncStatus
+from chronos.schemas import CaptureMode, Evidence, FeatureSet, SceneReport, SyncStatus
 from chronos.vision.hp_bar_dataset import CLASSES
 from chronos.vision.screen_observation import read_past_frames
 from chronos.vision.yolo_health_bars import (
@@ -226,3 +226,15 @@ def test_label_page_has_frames_but_no_ai_answer(tmp_path, video):
         with pytest.raises(SystemExit):
             page.main([*args, "--output", str(bad)])
     assert not (ROOT / "labels_test").exists()
+
+
+@pytest.mark.parametrize("mode", ["team_fog_replay", "observer_replay", "unknown"])
+def test_only_own_view_recordings_are_analyzed(tmp_path, video, monkeypatch, mode):
+    d = _session(tmp_path, video)
+    session = recorded.load_session(d)
+    session = session.model_copy(update={"capture_mode": CaptureMode(mode)})
+    monkeypatch.setattr(recorded, "load_session", lambda _d: session)
+    detector = FakeDetector()
+    result = recorded.run_session(d, detector, champion="Alpha")
+    assert result["scenes"] == [] and "본인 시점" in result["hold_reason"]
+    assert detector.calls == 0

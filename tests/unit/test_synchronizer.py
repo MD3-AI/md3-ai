@@ -6,17 +6,21 @@ import cv2
 import numpy as np
 import pytest
 
+from chronos.preprocessing import synchronizer
 from chronos.preprocessing.synchronizer import (
     MinuteCheck,
     check_minutes,
     digit_mask,
+    find_minute_change,
     lasting_changes,
     synchronize,
     verify,
 )
+from chronos.recording.hud_clock import clock_region
+from chronos.recording.session_format import load_session
 from chronos.recording.synthetic import write_synthetic_session
 from chronos.recording.timeline import SessionTimeline
-from chronos.schemas import SyncStatus
+from chronos.schemas import CaptureMode, SyncStatus
 
 MIN = 60_000
 
@@ -128,10 +132,75 @@ def test_one_frame_flash_is_not_a_digit_change():
     assert [t for t, d in changed if d > 0] == [4]
 
 
+def _ticks(minute_at, *effects):
+    """1초마다 작은 변화, 분 바뀜은 조금 크게, 화면 효과는 더 크게."""
+    seconds = [
+        (t, 0.05 if t == minute_at else 0.02) for t in range(1_000, 13_001, 1_000)
+    ]
+    return sorted([*seconds, *effects])
+
+
+@pytest.mark.parametrize("minute_at", [9_000, 12_000])
+def test_bigger_screen_effect_is_not_taken_for_the_minute(minute_at):
+    # 2026-12-24 실제 녹화: 1초 간격에서 벗어난 큰 변화를 분 바뀜으로 골라 맞는 구간을 보류했다
+    effects = [(500, 0.167), (533, 0.144), (10_616, 0.139)]
+    assert find_minute_change(_ticks(minute_at, *effects)) == (minute_at, "ok")
+
+
+def test_effects_without_clock_are_not_a_minute():
+    effects = [(t * 730.0, 0.1) for t in range(1, 13)]
+    assert find_minute_change(effects)[0] is None
+
+
 def test_digit_mask_ignores_dimming():
     crop = np.full((26, 63, 3), 20, np.uint8)
     cv2.putText(crop, "12:34", (4, 19), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (230,) * 3, 1)
     assert (digit_mask(crop) == digit_mask((crop * 0.5).astype(np.uint8))).all()
+
+
+@pytest.mark.parametrize("late_ms", [0, 2_000])
+def test_check_minutes_reads_replay_clock(tmp_path, late_ms):
+    path, fps = tmp_path / "replay.mp4", 10
+    x0, _, x1, y1 = clock_region(1280, 720, "replay")
+    out = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"mp4v"), fps, (1280, 720))
+    for i in range(30 * fps):
+        sec = 45 + (i * 1000 // fps - late_ms) // 1000
+        text = f"{sec // 60:02d}:{sec % 60:02d}"
+        frame = np.full((720, 1280, 3), 40, np.uint8)
+        (tw, _), _ = cv2.getTextSize(text, cv2.FONT_HERSHEY_PLAIN, 0.9, 1)
+        cv2.putText(
+            frame, text, ((x0 + x1 - tw) // 2, y1 - 2),
+            cv2.FONT_HERSHEY_PLAIN, 0.9, (230,) * 3, 1, cv2.LINE_AA,
+        )  # fmt: skip
+        out.write(frame)
+    out.release()
+    timeline = SessionTimeline.from_pairs(
+        [(v, v + 45_000) for v in range(0, 30_000, 1_000)]
+    )
+    (check,) = check_minutes(path, timeline, layout="replay")
+    assert check.error_ms == pytest.approx(late_ms, abs=150)
+    assert check.passed is (late_ms == 0)
+    (wrong_place,) = check_minutes(path, timeline)
+    assert wrong_place.error_ms is None
+
+
+@pytest.mark.parametrize(
+    ("mode", "layout"), [("pov_recording", "live"), ("unknown", "replay")]
+)
+def test_clock_position_follows_capture_mode(tmp_path, monkeypatch, mode, layout):
+    d = _session(tmp_path, 600.0)
+    session = load_session(d)
+    session = session.model_copy(update={"capture_mode": CaptureMode(mode)})
+    monkeypatch.setattr(synchronizer, "load_session", lambda _d: session)
+    used = []
+
+    def fake(_video, _timeline, *, layout):
+        used.append(layout)
+        return _checks(0, 0, 0)
+
+    monkeypatch.setattr(synchronizer, "check_minutes", fake)
+    synchronize(d, "art_1")
+    assert used == [layout]
 
 
 @pytest.mark.parametrize("late_ms", [0, 2_000])

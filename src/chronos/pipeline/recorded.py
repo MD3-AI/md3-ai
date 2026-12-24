@@ -18,7 +18,7 @@ from chronos.features.session_features import (
 from chronos.preprocessing.scene_selection import SelectedScene, select_death_scenes
 from chronos.preprocessing.synchronizer import SyncResult, synchronize
 from chronos.recording.session_format import GAME_EVENTS_FILE, iter_jsonl, load_session
-from chronos.schemas import SceneReport, VerificationStatus
+from chronos.schemas import CaptureMode, SceneReport, VerificationStatus
 from chronos.vision.screen_observation import observe_screen
 from chronos.vision.yolo_health_bars import (
     RuleScreenBarDetector,
@@ -95,6 +95,16 @@ def run_session(
     sync: SyncResult | None = None,
 ) -> dict:
     session = load_session(session_dir)
+    if session.capture_mode is not CaptureMode.POV_RECORDING:
+        # 체력바 색의 뜻이 본인 시점과 다르고, 관전자 시야는 판단 근거로 쓸 수 없다
+        return {
+            "pipeline_version": VERSION,
+            "session_id": session.session_id,
+            "detector": detector.name,
+            "hold_reason": "본인 시점 녹화만 분석할 수 있음 (리플레이는 아직 지원하지 않음)",
+            "omitted_scenes": 0,
+            "scenes": [],
+        }
     sync = sync or synchronize(session_dir, artifact_id=session.session_id)
     chosen = select_death_scenes(session_dir, sync, champion=champion)
     health = read_health(session_dir)

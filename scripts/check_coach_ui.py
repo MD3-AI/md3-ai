@@ -6,6 +6,50 @@ from tempfile import TemporaryDirectory
 from playwright.sync_api import expect, sync_playwright
 
 
+def check_explanations(page):
+    """AI 설명은 모델이 쓴 장면에만 보이고, 태그는 글자로만 나온다."""
+    choice = {
+        "action": "disengage", "title": "빠지기", "conditions": ["조건"],
+        "benefit": "효과", "tradeoffs": ["부담"], "evidence_ids": ["ev"],
+        "confidence": "low",
+    }  # fmt: skip
+    card = {
+        "location": "미드",
+        "mode": "compare",
+        "message": "상황",
+        "choices": [choice],
+    }
+    data = {
+        "coaching": [
+            {**card, "scene_id": "a", "decision_ms": 1000},
+            {**card, "scene_id": "b", "decision_ms": 2000},
+        ],
+        "explanations": [
+            {
+                "scene_id": scene,
+                "source": source,
+                "choices": [{"action": "disengage", "explanation": text}],
+            }
+            for scene, source, text in (
+                ("a", "llm", "<b>물러나면</b> 안전해요."),
+                ("b", "template", "고정 문장"),
+            )
+        ],
+    }
+    page.evaluate(
+        """async data => {
+            api = async () => data; openVideo = () => {};
+            await review({id: 'test', champion: '시험'}, null)
+        }""",
+        data,
+    )
+    cards = page.locator("#panel article")
+    expect(cards).to_have_count(2)
+    expect(cards.first).to_contain_text("쉬운 설명 · <b>물러나면</b> 안전해요.")
+    expect(cards.first).to_contain_text("판단과 근거는 규칙이")
+    expect(cards.last).not_to_contain_text("쉬운 설명")
+
+
 def main():
     html = (Path(__file__).resolve().parents[1] / "frontend/index.html").read_text(
         encoding="utf8"
@@ -94,6 +138,7 @@ def main():
         for width in (320, 390, 1280):
             page.set_viewport_size({"width": width, "height": 790})
             assert page.evaluate("document.documentElement.scrollWidth") <= width
+        check_explanations(page)
         assert not errors, errors
         browser.close()
     print("Chronos coaching UI OK")

@@ -341,11 +341,15 @@ async function review(match,row){
  const box=el('article',''),head=el('div','','line');
  head.append(el('time',clock(card.decision_ms/1000)),el('span',card.location+(card.event_count>1?' · '+card.event_count+'건':'')),el('span',card.mode==='hold'?'판단 보류':'선택지 비교','tag'));
  box.append(head,el('p',card.message));
+ const note=data.explanations?.find(n=>n.scene_id===card.scene_id&&n.source==='llm');
  for(const a of card.choices){
  const block=el('div','','choice');
  block.append(el('h3',a.title),el('p','조건 · '+a.conditions.join(' / ')),el('p','기대 효과 · '+a.benefit),el('p','감수할 점 · '+a.tradeoffs.join(' / ')),el('div','근거 '+a.evidence_ids.join(', ')+' · 신뢰도 '+({medium:'보통',low:'낮음',high:'높음',unknown:'미확인'}[a.confidence]),'note'));
+ const text=note?.choices.find(c=>c.action===a.action)?.explanation;
+ if(text)block.append(el('p','쉬운 설명 · '+text));
  box.append(block)
  }
+ if(note)box.append(el('p','쉬운 설명은 이 PC의 AI가 썼고, 판단과 근거는 규칙이 정했습니다.','note'));
  if(data.run_id&&card.choices.length){
   const detail=el('details',''),body=el('div','');
   const trace=data.coach_runs?.find(t=>t.scene_id===card.scene_id);
