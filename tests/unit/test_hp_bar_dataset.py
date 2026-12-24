@@ -102,7 +102,8 @@ def test_export_script_writes_yolo_folder(tmp_path):
     lab = (out / "labels" / "val" / "rec_t__3.txt").read_text(encoding="utf-8").split()
     assert lab[0] == "0" and len(lab) == 5
     assert (out / "images" / "test" / "rec_t__6.jpg").is_file()
-    assert "names:" in (out / "dataset.yaml").read_text(encoding="utf-8")
+    y = (out / "dataset.yaml").read_text(encoding="utf-8")
+    assert "names:" in y and "path:" not in y  # 폴더째 옮겨도 되게 경로를 적지 않음
     # 다시 만들려면 --force, 저장소 안 Git 추적 폴더는 거절
     assert mod.main([*base, "--split-by", "fight"]) == 2
     assert mod.main([*base, "--split-by", "fight", "--force"]) == 0

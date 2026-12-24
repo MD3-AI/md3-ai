@@ -123,9 +123,9 @@ def main(argv: list[str] | None = None) -> int:
         st["boxes"].update(CLASSES[c] for c, _ in img.boxes)
         st["fights"].add(f"{img.session_id}/{img.fight_id}")
 
-    yaml = (
-        [f"path: {out.as_posix()}"] + [f"{s}: images/{s}" for s in SPLITS] + ["names:"]
-    )
+    # path 를 적지 않는다: Ultralytics 는 yaml 이 있는 폴더를 기준으로 찾으므로 폴더째 옮겨도 된다 (8.4.254 확인)
+    yaml = ["# 체력바 YOLO 데이터셋 (로컬 전용, 공유 금지)"]
+    yaml += [f"{s}: images/{s}" for s in SPLITS] + ["names:"]
     yaml += [f"  {n}: {c}" for n, c in enumerate(CLASSES)]
     (out / "dataset.yaml").write_text("\n".join(yaml) + "\n", encoding="utf-8")
     manifest = {

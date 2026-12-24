@@ -4,6 +4,14 @@
 
 ## 2026-12-24
 
+### ODK2 · 체력바 YOLO11n 시험 학습(CPU), 데이터셋 폴더째 옮기기, 집 PC 학습 키트
+
+- **변경 내용** — `scripts/export_hp_bar_yolo.py` 가 `dataset.yaml` 에 절대 경로(`path:`)를 적지 않는다(Ultralytics 8.4.254 코드 확인: 없으면 yaml 폴더 기준) → 데이터셋을 폴더째 옮겨도 된다. 시험 학습 기록 `docs/vision/experiments/2026-12-24_hp_bar_yolo11n_trial.md`. 로컬(커밋 안 함): 별도 환경 `chronos-train`(Ultralytics 8.4.254, PyTorch 2.16.0 CPU, 사용 통계 끔), 집 GPU PC 학습 키트(데이터셋·실행 bat·README, `C:\ChronosData\to_home_pc`).
+- **이유** — 집 GPU PC(Windows)와 WSL 어디서든 같은 데이터셋으로 학습하기 위해. 이 PC 는 GPU 가 없어 본 학습이 느리다.
+- **검증** — `python -m pytest tests -q` 215개 통과(내보내기 시험에 `path:` 없음 확인 추가), 변경 파일 `ruff` 통과. CPU 시험 학습 3회(10.3분): 검증 mAP50 0.545→0.778, 나 0.522·팀 0.869·상대 0.944. 교전 단위 나누기라 **참고용**. 집 PC bat 은 GPU 가 없어 **미실행**.
+- **팀원 확인** — **B 에게 알림(합의 필요):** Ultralytics(AGPL-3.0)를 별도 학습 환경에만 설치해 로컬 학습에 쓰기 시작했다. 프로젝트 의존성·CI 에는 넣지 않았다. 모델·데이터 배포 없음.
+- **다음 작업** — ODK2: 집 GPU PC 본 학습, 받은 `best.pt` 로 평가 37장에서 규칙과 비교, `나` 라벨 보강, 평가용 경기 추가 녹화.
+
 ### ODK2 · 체력바 라벨 YOLO 내보내기, 라벨 검수, 왼쪽 위 UI 오검출 제외
 
 - **변경 내용** — `vision/hp_bar_dataset.py` + `scripts/export_hp_bar_yolo.py`: Label Studio 내보내기 JSON → YOLO 폴더(`images/`·`labels/`·`dataset.yaml`·`manifest.json`). 클래스 0 self·1 ally·2 enemy, 점은 고정 크기 박스·박스는 그대로, 화면 표시 이름(나/팀/상대)으로 저장된 라벨도 맞춤, `모름`·`not_in_game` 그림 제외, 라벨 없는 그림은 빈 txt. 나누기는 세션 단위가 기본이고 경기가 모자라면 멈춘다(`--split-by fight` 때만 교전 단위, 참고용 경고 기록). 저장소 안 Git 추적 폴더 저장 거절. `vision/health_bars.py` 가 왼쪽 위 UI(스펠·아이템 아이콘 자리)를 무시한다. 라벨링 기준에 내보내기 순서 추가.
