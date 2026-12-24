@@ -121,8 +121,17 @@ def database_task(command, url=None):
             report = db.scalar(select(reports.c.data).where(reports.c.run_id == rid))
         print("실행 ID", rid, "상태", state["status"])
         print("합성 경기 연습 · 인원은 관측 기준이며 결과를 보장하지 않습니다.")
+        notes = {note["scene_id"]: note for note in state["explanations"]}
         for card in state["coaching"]:
             print(CoachingCard.model_validate(card).render())
+            note = notes[card["scene_id"]]
+            if note["source"] == "llm":
+                print("  AI 설명 (" + note["model"] + ", 검사 통과)")
+                print("     " + note["summary"])
+                for choice in note["choices"]:
+                    print("     - " + choice["explanation"])
+            elif note["warning"]:
+                print("  [주의] AI 설명을 쓰지 않고 기본 문장만 표시합니다.")
         for warning in dict.fromkeys(report["warnings"]):
             print("[주의]", warning)
     finally:

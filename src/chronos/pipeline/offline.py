@@ -7,6 +7,8 @@ from uuid import uuid4
 from sqlalchemy import select
 
 from chronos.agents.coach import build_card
+from chronos.agents.llm import LLMClient, client_from_env
+from chronos.agents.narrator import narrate
 from chronos.agents.priority import prioritize
 from chronos.analysis import analyze_scene
 from chronos.collectors.fixture import Fixture
@@ -68,7 +70,8 @@ def analyze(scene, video, extractor):
     return vision, values, report, card
 
 
-def run_analysis(engine, mid, *, persist_log=True):
+def run_analysis(engine, mid, *, persist_log=True, llm: LLMClient | None = None):
+    """llm 을 주지 않으면 환경 설정을 따른다 (기본은 모델 없이 고정 문장)."""
     started = perf_counter()
     rid = str(uuid4())
     state = {
@@ -97,9 +100,12 @@ def run_analysis(engine, mid, *, persist_log=True):
         )
         output = []
         cards = []
+        explanations = []
         state["coach_runs"] = []
         warnings = []
         pending = []
+        # 모델은 수십 초가 걸릴 수 있어 DB 를 잠그기 전에 끝낸다
+        llm = llm or client_from_env()
         for scene in bundle.scenes:
             state["stage"] = "analyze"
             sid = scene_key(mid, scene)
@@ -108,13 +114,15 @@ def run_analysis(engine, mid, *, persist_log=True):
             )
             card, trace = prioritize(card)
             state["coach_runs"].append(trace)
+            state["stage"] = "explain"
+            explanations.append(narrate(card, llm).model_dump(mode="json"))
             cards.append(card.model_dump(mode="json"))
             warnings.extend(vision.warnings)
             output.append(report)
             pending.append((sid, vision, values))
+        state["stage"] = "store"
         with engine.begin() as db:
             for sid, vision, values in pending:
-                state["stage"] = "store"
                 db.execute(
                     features.insert().values(
                         run_id=rid, scene_id=sid, data=values.to_dict()
@@ -147,6 +155,7 @@ def run_analysis(engine, mid, *, persist_log=True):
             )
             db.execute(reports.insert().values(run_id=rid, data=report.to_dict()))
             state["coaching"] = cards
+            state["explanations"] = explanations
             state["stage"] = "done"
             update(db, "partial" if warnings else "completed")
     except Exception as exc:
