@@ -4,6 +4,14 @@
 
 ## 2026-12-24
 
+### 이종수(B) · 체력바 YOLO11n 본 학습 결과 기록
+
+- **변경 내용** — GPU 본 학습의 설정, 결과, 한계를 [실험 기록](docs/vision/experiments/2026-12-24_hp_bar_yolo11n_gpu.md)에 추가했다. 코드 변경은 없다.
+- **이유** — ODK2가 만든 학습 키트로 RTX 4060 Ti PC에서 본 학습을 마쳐 결과를 공유한다.
+- **검증** — 39회에서 멈췄고 최고는 19회차다. 검증 40장에서 mAP50 0.986(시험 학습 0.778), 나 1.000·팀 0.999·상대 0.959. 경기 1개를 교전 단위로 나눈 점수라 **참고용**이다. 평가 37장과 규칙 비교는 **미실행**. `python -m pytest tests -q` 215개 통과.
+- **팀원 확인** — `best.pt`는 공유 금지 원칙에 따라 커밋하지 않았고 학습한 PC에만 있다. 기록의 SHA-256으로 같은 파일인지 확인할 수 있다.
+- **다음 작업** — ODK2: 평가 37장에서 규칙과 비교, 평가용 경기 추가 녹화 후 세션 단위로 다시 평가.
+
 ### ODK2 · 체력바 YOLO11n 시험 학습(CPU), 데이터셋 폴더째 옮기기, 집 PC 학습 키트
 
 - **변경 내용** — `scripts/export_hp_bar_yolo.py` 가 `dataset.yaml` 에 절대 경로(`path:`)를 적지 않는다(Ultralytics 8.4.254 코드 확인: 없으면 yaml 폴더 기준) → 데이터셋을 폴더째 옮겨도 된다. 시험 학습 기록 `docs/vision/experiments/2026-12-24_hp_bar_yolo11n_trial.md`. 로컬(커밋 안 함): 별도 환경 `chronos-train`(Ultralytics 8.4.254, PyTorch 2.16.0 CPU, 사용 통계 끔), 집 GPU PC 학습 키트(데이터셋·실행 bat·README, `C:\ChronosData\to_home_pc`).
