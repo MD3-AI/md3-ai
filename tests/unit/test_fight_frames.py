@@ -6,6 +6,7 @@ import json
 
 import cv2
 import numpy as np
+import pytest
 
 from chronos.paths import ROOT
 from chronos.recording.timeline import SessionTimeline
@@ -15,6 +16,7 @@ from chronos.vision.fight_frames import (
     plan_frames,
     read_kills,
 )
+from chronos.vision.hp_bar_shapes import box_from_point
 
 
 def _kill(eid, game_s, victim="blue", assists=1):
@@ -157,7 +159,7 @@ def test_label_task_maker_selects_evenly_and_prefills_boxes(tmp_path):
         w.writerow({"file": "fight_001/a.png", "fight_id": "fight_001", "game_time_ms": 1000,
                     "phase": "during", "rel_first_kill_ms": 0, "status": "ok"})  # fmt: skip
     ls_root = tmp_path / "data"
-    assert mod.main([str(src), "--ls-root", str(ls_root)]) == 0
+    assert mod.main([str(src), "--ls-root", str(ls_root), "--shape", "box"]) == 0
     out = ls_root / "processed" / "label_candidates" / "hp_bars" / "rec_t"
     tasks = json.loads((out / "tasks.json").read_text(encoding="utf-8"))
     assert tasks[0]["data"]["image"] == (
@@ -168,6 +170,19 @@ def test_label_task_maker_selects_evenly_and_prefills_boxes(tmp_path):
     v = res[0]["value"]
     # 박스가 레벨 상자(왼쪽)부터 틀 끝(오른쪽)까지 감싼다
     assert v["x"] * 1920 / 100 < 772 and (v["x"] + v["width"]) * 1920 / 100 > 905
+    # 기본(점): 체력 줄 가운데 한 점 → 같은 박스로 되돌아간다
+    assert mod.main([str(src), "--ls-root", str(ls_root)]) == 0
+    tasks = json.loads((out / "tasks.json").read_text(encoding="utf-8"))
+    pred = tasks[0]["predictions"][0]
+    assert pred["model_version"] == "hp_bar_rule_pov_v1_point"
+    pt = pred["result"][0]
+    assert pt["type"] == "keypointlabels" and pt["from_name"] == "point"
+    assert pt["value"]["keypointlabels"] == ["self_hp_bar"]
+    cx, cy = pt["value"]["x"] * 1920 / 100, pt["value"]["y"] * 1080 / 100
+    assert 800 < cx < 908 and 400 <= cy <= 410
+    x0, _, x1, _ = box_from_point(cx, cy, 1920, 1080)
+    assert x0 == pytest.approx(v["x"] * 1920 / 100)
+    assert x1 == pytest.approx((v["x"] + v["width"]) * 1920 / 100)
     # Label Studio 폴더 밖으로 복사하라고 하면 거절
     assert (
         mod.main([str(src), "--ls-root", str(ls_root), "--out", str(tmp_path / "x")])

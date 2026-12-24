@@ -4,8 +4,10 @@
 1. scripts/extract_fight_frames.py 로 뽑은 폴더(frames.csv)에서 프레임을 고르게 고른다
    (기본 300장, 같은 교전 안에서 약 3초 간격이 되도록 n장마다 1장).
 2. 고른 그림을 Label Studio 가 보여 줄 수 있는 폴더(--ls-root 아래)로 복사한다.
-3. 본인 시점 체력바 규칙(scheme="pov")으로 박스를 미리 채운 작업 파일(tasks.json)을 만든다.
-   미리 채운 박스는 정답이 아니다 (predictions, model_version=hp_bar_rule_pov_v1). 사람이 고친다.
+3. 본인 시점 체력바 규칙(scheme="pov")으로 초안을 미리 채운 작업 파일(tasks.json)을 만든다.
+   기본은 체력바 가운데 점(--shape point, 한 번 클릭 라벨링), --shape box 면 틀 박스.
+   점은 내보낼 때 chronos.vision.hp_bar_shapes 로 고정 크기 박스가 된다.
+   초안은 정답이 아니다 (predictions). 사람이 고친다.
 
 예시:
   python scripts/make_hp_bar_label_tasks.py <artifact_root>/vision/fight_frames/rec_... --target 300
@@ -34,11 +36,11 @@ from chronos.vision.health_bars import (
     HealthBar,
     detect_health_bars,
 )
+from chronos.vision.hp_bar_shapes import box_from_fill, point_from_fill
 
-MODEL_VERSION = "hp_bar_rule_pov_v1"
+MODEL_VERSION = {"box": "hp_bar_rule_pov_v1", "point": "hp_bar_rule_pov_v1_point"}
+POINT_SIZE_PCT = 0.25  # 점 표시 크기 (그림 너비 대비 %)
 LABEL_BY_SIDE = {"self": "self_hp_bar", "ally": "ally_hp_bar", "enemy": "enemy_hp_bar"}
-# 체력 채움 시작점·높이 → 체력바 틀 전체(레벨 상자·자원 줄 포함) 박스. 1914px 화면 기준 px
-BOX_LEFT_PX, BOX_RIGHT_PX, BOX_TOP_PX, BOX_BOTTOM_PX = 34, 110, 5, 7
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -51,23 +53,49 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default=ROOT / "data",
         help="Label Studio LOCAL_FILES_DOCUMENT_ROOT (기본 <저장소>/data)",
     )
+    p.add_argument(
+        "--shape",
+        choices=["point", "box"],
+        default="point",
+        help="초안 모양 (기본 point)",
+    )
     p.add_argument("--out", type=Path, help="복사할 폴더 (기본 <ls-root>/processed/label_candidates/hp_bars/<세션>)")  # fmt: skip
     return p.parse_args(argv)
 
 
 def bar_box(b: HealthBar, width: int, height: int) -> dict:
     """체력바 → Label Studio 사각형 (그림 대비 %)."""
-    k = width / 1914  # 해상도 비율
-    x0 = max(0, b.x - BOX_LEFT_PX * k)
-    x1 = min(width, b.x + BOX_RIGHT_PX * k)
-    y0 = max(0, b.y - BOX_TOP_PX * k)
-    y1 = min(height, b.y + b.h + BOX_BOTTOM_PX * k)
+    x0, y0, x1, y1 = box_from_fill(b.x, b.y, b.h, width, height)
     return {
         "x": 100 * x0 / width,
         "y": 100 * y0 / height,
         "width": 100 * (x1 - x0) / width,
         "height": 100 * (y1 - y0) / height,
         "rotation": 0,
+    }
+
+
+def bar_point(b: HealthBar, width: int, height: int) -> dict:
+    """체력바 → Label Studio 점 (체력 줄 가운데, 그림 대비 %)."""
+    cx, cy = point_from_fill(b.x, b.y, b.h, width)
+    return {"x": 100 * cx / width, "y": 100 * cy / height, "width": POINT_SIZE_PCT}
+
+
+def region(b: HealthBar, i: int, width: int, height: int, shape: str) -> dict:
+    """규칙 결과 1개 → Label Studio 초안 영역."""
+    label = [LABEL_BY_SIDE[b.side]]
+    if shape == "point":
+        name, kind, value = "point", "keypointlabels", bar_point(b, width, height)
+    else:
+        name, kind, value = "label", "rectanglelabels", bar_box(b, width, height)
+    return {
+        "id": f"r{i}",
+        "from_name": name,
+        "to_name": "image",
+        "type": kind,
+        "original_width": width,
+        "original_height": height,
+        "value": {**value, kind: label},
     }
 
 
@@ -104,18 +132,7 @@ def main(argv: list[str] | None = None) -> int:
         h, w = img.shape[:2]
         bars = detect_health_bars(img, scheme="pov")
         result = [
-            {
-                "id": f"r{i}",
-                "from_name": "label",
-                "to_name": "image",
-                "type": "rectanglelabels",
-                "original_width": w,
-                "original_height": h,
-                "value": {
-                    **bar_box(b, w, h),
-                    "rectanglelabels": [LABEL_BY_SIDE[b.side]],
-                },
-            }
+            region(b, i, w, h, args.shape)
             for i, b in enumerate(bars)
             if b.side in LABEL_BY_SIDE
         ]
@@ -132,7 +149,9 @@ def main(argv: list[str] | None = None) -> int:
         tasks.append(
             {
                 "data": {"image": f"/data/local-files/?d={rel}", **meta},
-                "predictions": [{"model_version": MODEL_VERSION, "result": result}],
+                "predictions": [
+                    {"model_version": MODEL_VERSION[args.shape], "result": result}
+                ],
             }
         )
         sel.append({**meta, "rule_boxes": len(result)})

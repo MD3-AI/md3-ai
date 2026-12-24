@@ -70,7 +70,10 @@ def test_ui_zones_are_ignored():
     img = _frame()
     _bar(img, 1700, 900, RED)  # 미니맵 자리
     _bar(img, 300, 600, RED)  # 채팅창 자리
+    _bar(img, 1700, 725, BLUE)  # 미니맵 위 초상화 줄
     assert detect_health_bars(img) == []
+    _bar(img, 1500, 725, BLUE)  # 같은 높이라도 초상화 줄 왼쪽은 검출
+    assert [b.x for b in detect_health_bars(img)] == [1500]
 
 
 def test_params_scale_with_screen_width():

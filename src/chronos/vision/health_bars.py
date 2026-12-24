@@ -116,6 +116,9 @@ def _in_ui_zone(x: int, yc: int, w_img: int, h_img: int, p: HealthBarParams) -> 
         return True
     if x > 0.85 * w_img and yc > 0.72 * h_img:  # 미니맵 (오른쪽 아래)
         return True
+    # 미니맵 바로 위 초상화 줄: 실측(1920x1080) 채움 시작 x 1701~1779, 가운데 y 738
+    if x > 0.87 * w_img and 0.66 * h_img < yc < 0.72 * h_img:
+        return True
     return x < 0.33 * w_img and 0.45 * h_img < yc < 0.68 * h_img  # 채팅창
 
 
