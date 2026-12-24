@@ -185,6 +185,17 @@ class SyncInfo(Contract):
         return self
 
 
+class FogCheckInfo(Contract):
+    """녹화 영상 미니맵으로 본 시야 자동 확인 결과 (recording/fog_check.py)."""
+
+    result: Literal["blue", "red", "both", "unknown"]
+    frames: NonNegative
+    agree: StrictFloat = Field(ge=0, le=1)
+    blue_level: StrictFloat | None = None  # 블루 본진 구석 밝기 중앙값
+    red_level: StrictFloat | None = None
+    method: Literal["minimap_base_corners"] = "minimap_base_corners"
+
+
 class ReplayInfo(Contract):
     """리플레이 모드 녹화 정보 (rec-0.3). 이름은 저장하지 않는다."""
 
@@ -198,6 +209,9 @@ class ReplayInfo(Contract):
     # 실제로 그 팀 시야였는지: True(확인) / False(아님) / None(미확인 → capture_mode unknown)
     fog_verified: StrictBool | None = None
     fog_verified_by: StrictStr | None = None  # 예: user, minimap_check
+    fog_check: FogCheckInfo | None = (
+        None  # 자동 확인 결과 (사람 확인이 있으면 사람이 우선)
+    )
     camera_attached: StrictBool | None = None
     recorded_by: Literal["replay_api_recording"] = "replay_api_recording"
     record_start_game_s: StrictFloat | None = Field(default=None, ge=0)
@@ -306,7 +320,9 @@ class GameEventLine(Contract):
     """game_events.jsonl 한 줄. payload 안은 Live Client 형식을 줄인 것."""
 
     t_ms: NonNegative
-    kind: Literal["game_time", "event", "player_state", "self_state"]
+    # camera (rec-0.3, 리플레이 모드): 카메라가 고른 챔피언을 따라가는지 바뀐 때.
+    # payload.follow=false 구간은 자동 연출 화면(따라가던 챔피언 사망 등)이다.
+    kind: Literal["game_time", "event", "player_state", "self_state", "camera"]
     game_time_ms: NonNegative | None = None
     event_id: NonNegative | None = None
     event_name: StrictStr | None = None

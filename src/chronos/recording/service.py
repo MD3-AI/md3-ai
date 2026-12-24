@@ -78,6 +78,13 @@ class SessionNotFound(LookupError):
     pass
 
 
+def _replay_screen_open() -> bool:
+    """공식 Replay API 가 답하면 지금 화면은 리플레이다 (EnableReplayApi=1 일 때만 알 수 있음)."""
+    from chronos.recording.replay_api import ReplayApi
+
+    return ReplayApi().playback() is not None
+
+
 class RecorderService:
     def __init__(
         self,
@@ -86,6 +93,9 @@ class RecorderService:
         demo: bool = False,
         window_title: str = LOL_WINDOW_TITLE,
         fetch: Callable[[], dict[str, Any] | None] | None = None,
+        lcu_factory: Callable[[], Any] | None = None,
+        replay_factory: Callable[[Any, Callable[[str], None]], Any] | None = None,
+        replay_screen: Callable[[], bool] | None = None,
     ) -> None:
         self.store = store
         self.demo = demo
@@ -117,8 +127,21 @@ class RecorderService:
 
                 fetch = fetch_live_client
         self._fetch = fetch
+        # 리플레이 모드 (끝난 경기 리플레이를 고른 챔피언 팀 시야로 녹화)
+        self._lcu_factory = lcu_factory
+        self._replay_factory = replay_factory
+        if replay_screen is None and not demo:
+            replay_screen = _replay_screen_open
+        self._replay_screen = replay_screen
+        self._replay_lock = threading.Lock()
+        self._replay_thread: threading.Thread | None = None
+        self._replay_job: dict[str, Any] | None = None
+        self._replay_screen_warned = False
         self.rec = AutoRecorder(
-            fetch=self._fetch, make_core=self._make_core, on_log=self.log
+            fetch=self._fetch,
+            make_core=self._make_core,
+            on_log=self.log,
+            blocked=self._auto_blocked,
         )
         self.log(
             "관제 서비스 시작" + (" (데모: 가짜 게임이 곧 시작됩니다)" if demo else "")
@@ -401,6 +424,136 @@ class RecorderService:
             "inputs": inputs,
             "events": events,
         }
+
+    # ---------------------------------------------------------------- 리플레이 모드
+    def _auto_blocked(self) -> bool:
+        """자동 녹화를 막을 때: 리플레이 모드 녹화 중이거나 리플레이 화면이 열려 있음."""
+        if self.replay_running():
+            return True
+        if self._replay_screen is not None and self._replay_screen():
+            if not self._replay_screen_warned:  # 매초 쌓이지 않게 한 번만
+                self._replay_screen_warned = True
+                self.log(
+                    "리플레이 화면이라 자동 녹화하지 않습니다 (리플레이 녹화를 쓰세요)",
+                    "warn",
+                )
+            return True
+        self._replay_screen_warned = False
+        return False
+
+    def _lcu(self) -> Any:
+        if self.demo and self._lcu_factory is None:
+            raise RuntimeError("데모 모드에서는 리플레이 녹화를 쓸 수 없습니다")
+        if self._lcu_factory is not None:
+            return self._lcu_factory()
+        from chronos.recording.lcu import LcuClient
+
+        try:
+            return LcuClient.from_lockfile()
+        except (OSError, ValueError) as e:
+            raise RuntimeError(f"롤 클라이언트를 찾지 못함 (켜져 있나요?): {e}") from e
+
+    def replay_games(self, n: int = 10) -> list[dict[str, Any]]:
+        """최근 경기 목록 (이름 없음)."""
+        lcu = self._lcu()
+        out = []
+        for g in lcu.recent_games(max(1, min(20, n))):
+            out.append(
+                {
+                    "game_id": g.game_id,
+                    "created_ms": g.created_ms,
+                    "game_mode": g.game_mode,
+                    "map_id": g.map_id,
+                    "duration_s": g.duration_s,
+                    "replay_state": lcu.replay_state(g.game_id) or "unknown",
+                }
+            )
+        return out
+
+    def replay_people(self, game_id: int) -> list[dict[str, Any]]:
+        """참가자 10명: 챔피언·팀·나 여부만 (소환사 이름 없음)."""
+        return [
+            {
+                "participant_id": x.participant_id,
+                "champion_alias": x.champion_alias,
+                "champion_name": x.champion_name,
+                "team": x.team,
+                "is_me": x.is_me,
+            }
+            for x in self._lcu().participants(game_id)
+        ]
+
+    def replay_running(self) -> bool:
+        t = self._replay_thread
+        return t is not None and t.is_alive()
+
+    def replay_status(self) -> dict[str, Any]:
+        with self._replay_lock:
+            job = dict(self._replay_job) if self._replay_job else None
+        return {"running": self.replay_running(), "job": job}
+
+    def start_replay(
+        self,
+        game_id: int,
+        follow: str = "me",
+        start_s: float = 0.0,
+        minutes: float | None = None,
+    ) -> dict[str, Any]:
+        if self.rec.recording:
+            raise RuntimeError("화면 녹화 중에는 리플레이 녹화를 시작할 수 없습니다")
+        if self.replay_running():
+            raise RuntimeError("이미 리플레이 녹화 중")
+        if start_s < 0 or (minutes is not None and not 0 < minutes <= 120):
+            raise ValueError("시작 시각은 0 이상, 길이는 0~120분")
+        lcu = self._lcu()
+        end_s = None if minutes is None else start_s + minutes * 60
+
+        def log(msg: str) -> None:
+            self.log(f"리플레이: {msg}")
+            with self._replay_lock:
+                if self._replay_job is not None:
+                    self._replay_job["step"] = msg
+
+        if self._replay_factory is not None:
+            recorder = self._replay_factory(lcu, log)
+        else:
+            from chronos.recording.replay_api import ReplayApi
+            from chronos.recording.replay_mode import ReplayRecorder
+
+            recorder = ReplayRecorder(lcu, ReplayApi(), root=self.store, log=log)
+        with self._replay_lock:
+            self._replay_job = {
+                "game_id": game_id, "follow": follow, "start_s": start_s,
+                "end_s": end_s, "started_at": time.time(), "step": "준비 중",
+                "state": "running", "session_id": None, "status": None,
+                "warnings": [], "error": None,
+            }  # fmt: skip
+
+        def work() -> None:
+            try:
+                r = recorder.run(game_id, follow, start_s=start_s, end_s=end_s)
+                upd = {
+                    "state": "done", "session_id": r.session_dir.name,
+                    "status": r.status, "warnings": list(r.warnings),
+                }  # fmt: skip
+            except Exception as e:  # noqa: BLE001 — 화면에 실패 이유를 보여 준다
+                self.log(f"리플레이 녹화 실패: {type(e).__name__}: {e}", "error")
+                upd = {"state": "failed", "error": str(e)}
+            with self._replay_lock:
+                self._replay_job = {**(self._replay_job or {}), **upd}
+
+        self._replay_thread = threading.Thread(target=work, daemon=True)
+        self._replay_thread.start()
+        self.log(f"리플레이 녹화 시작: 경기 {game_id} · {follow}")
+        return self.replay_status()
+
+    def confirm_fog(self, sid: str, confirmed: bool) -> dict[str, Any]:
+        """사람이 영상을 보고 '그 팀 시야였다/아니었다' 를 적는다."""
+        from chronos.recording.replay_mode import confirm_fog
+
+        mode = confirm_fog(self._dir(sid), confirmed)
+        self.log(f"시야 확인 {sid}: {'맞음' if confirmed else '아님'} → {mode}")
+        return {"session_id": sid, "capture_mode": mode}
 
     # ---------------------------------------------------------------- 세션
     def _dir(self, sid: str) -> Path:

@@ -64,12 +64,22 @@ class ReplayApi:
         return self._call("POST", "/replay/playback", fields)
 
     def attach_camera(self, champion_alias: str) -> bool:
+        """API 로 카메라를 그 챔피언에 붙인다 (예비 방법).
+
+        2026-12-24 실측: 기본(자동 연출) 카메라에서는 몇 초 뒤 풀린다. 계속 따라가게 하는 것은
+        `replay_mode` 의 관전 단축키(수동 카메라 S + 선수 키 두 번). `focus` 모드는 카메라가
+        한 자리에 멈췄고, `tps`(3인칭)는 게임이 튕겼다 → 카메라 모드는 바꾸지 않는다.
+        """
         r = self._call(
             "POST",
             "/replay/render",
-            {"selectionName": champion_alias, "cameraAttached": True},
+            {
+                "cameraMode": "top",
+                "selectionName": champion_alias,
+                "cameraAttached": True,
+            },
         )
-        return bool(r and r.get("cameraAttached"))
+        return bool(r and r.get("cameraAttached") and r.get("selectionName"))
 
     def render(self) -> dict[str, Any] | None:
         return self._call("GET", "/replay/render")

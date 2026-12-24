@@ -9,6 +9,11 @@
   예: 영상 길이를 넘는 시각 → "out_of_range", 디코딩 실패 → "missing_frame".
 - 요청한 시각과 실제로 꺼낸 프레임 시각은 다를 수 있다 (프레임 간격 때문).
   그래서 둘 다 기록한다. 30fps 영상이면 차이는 최대 약 17ms 다.
+- 녹화 영상은 프레임 간격이 일정하지 않다(가변 fps). 2026-12-24 실측: 리플레이 webm 은
+  머리글은 30fps 인데 실제 3분에 3818장(간격 34~80ms, 최대 746ms). 그래서 '시각×fps'
+  프레임 번호로 찾지 않는다. 또 OpenCV 로 webm 안을 바로 이동하면 엉뚱한 프레임
+  (최대 약 1.8초 차이)에 떨어졌다. → 목표보다 조금 앞으로 이동한 뒤 순서대로 읽으며,
+  디코더가 알려주는 각 프레임 시각으로 "그 시각에 화면에 떠 있던 프레임" 을 고른다.
 """
 
 from __future__ import annotations
@@ -107,31 +112,78 @@ def frame_index_to_time_ms(frame_index: int, fps: float) -> int:
     return round(frame_index * 1000 / fps)
 
 
+SEEK_BACK_MS = (
+    1500  # 목표보다 이만큼 앞으로 이동한 뒤 읽기 시작 (넘어가면 두 배씩 더 앞으로)
+)
+SEQ_MAX_MS = 5000  # 다음 요청이 이 안쪽 뒤이면 이동하지 않고 이어서 읽는다
+
+_Frame = tuple[float, int, np.ndarray]  # (영상 시각 ms, 프레임 번호, 이미지)
+
+
+class _SequentialReader:
+    """가변 fps·이동이 부정확한 영상에서도 "t 시각에 떠 있던 프레임" 을 고르는 읽기 도구."""
+
+    def __init__(self, cap: cv2.VideoCapture):
+        self.cap = cap
+        self.cur: _Frame | None = None  # 마지막으로 고른 프레임 (시각 <= 요청)
+        self.nxt: _Frame | None = None  # 그다음 프레임 (미리 읽어 둠)
+
+    def _read(self) -> _Frame | None:
+        ok, img = self.cap.read()
+        if not ok or img is None:
+            return None
+        t = float(self.cap.get(cv2.CAP_PROP_POS_MSEC))  # 방금 읽은 프레임의 시각
+        idx = int(self.cap.get(cv2.CAP_PROP_POS_FRAMES)) - 1
+        return t, idx, img
+
+    def _seek_before(self, t: float) -> bool:
+        back = SEEK_BACK_MS
+        while True:
+            start = max(0.0, t - back)
+            self.cap.set(cv2.CAP_PROP_POS_MSEC, start)
+            fr = self._read()
+            if fr is not None and (fr[0] <= t or start == 0):
+                self.cur, self.nxt = fr, None
+                return True
+            if fr is None and start == 0:
+                return False
+            back *= 2  # 이동이 목표를 넘어갔다 → 더 앞에서 다시
+
+    def at(self, t: float) -> _Frame | None:
+        if (
+            self.cur is None or t < self.cur[0] or t - self.cur[0] > SEQ_MAX_MS
+        ) and not self._seek_before(t):
+            return None
+        while True:
+            if self.nxt is None:
+                self.nxt = self._read()
+            if self.nxt is None or self.nxt[0] > t:
+                return self.cur
+            self.cur, self.nxt = self.nxt, None
+
+
 def iter_frames_at(
     path: str | Path, times_ms: Iterable[int]
 ) -> Iterator[ExtractedFrame]:
     """요청한 영상 시각마다 프레임을 하나씩 돌려준다 (요청 순서 그대로).
 
-    메모리를 아끼려고 한 장씩 내보낸다. 시각 수백 개 정도를 가정한 단순 구현으로,
-    시각마다 해당 프레임으로 이동(seek)한다.
+    메모리를 아끼려고 한 장씩 내보낸다. 시각이 커지는 순서로 요청하면 이어 읽어서 빠르다.
     """
     cap = _open(path)
     try:
         probe = _probe_cap(cap)
+        reader = _SequentialReader(cap)
         for t in times_ms:
             t = int(t)
-            idx = time_to_frame_index(t, probe.fps)
-            if t < 0 or idx >= probe.frame_count:
+            if t < 0 or t >= probe.duration_ms:
                 yield ExtractedFrame(t, None, None, FRAME_OUT_OF_RANGE, None)
                 continue
-            cap.set(cv2.CAP_PROP_POS_FRAMES, idx)
-            ok, image = cap.read()
-            if not ok or image is None:
-                yield ExtractedFrame(t, None, idx, FRAME_MISSING, None)
+            fr = reader.at(t)
+            if fr is None:
+                yield ExtractedFrame(t, None, None, FRAME_MISSING, None)
                 continue
-            yield ExtractedFrame(
-                t, frame_index_to_time_ms(idx, probe.fps), idx, FRAME_OK, image
-            )
+            ft, idx, image = fr
+            yield ExtractedFrame(t, round(ft), idx, FRAME_OK, image)
     finally:
         cap.release()
 

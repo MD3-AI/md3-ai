@@ -13,7 +13,14 @@ import sys
 import time
 
 FOG_KEY = {"blue": "F1", "red": "F2", "both": "F3"}
-SCAN_CODE = {"F1": 0x3B, "F2": 0x3C, "F3": 0x3D}
+SCAN_CODE = {
+    "F1": 0x3B, "F2": 0x3C, "F3": 0x3D,
+    "S": 0x1F, "D": 0x20,  # 수동 카메라 / 자동 연출 카메라
+    "1": 0x02, "2": 0x03, "3": 0x04, "4": 0x05, "5": 0x06,  # 블루 선수 1~5
+    "Q": 0x10, "W": 0x11, "E": 0x12, "R": 0x13, "T": 0x14,  # 레드 선수 1~5
+}  # fmt: skip
+# 관전 단축키 (LoL 위키 Spectator Mode): 수동 카메라(S)에서 선수 키를 두 번 누르면 계속 따라간다.
+PLAYER_KEYS = {"blue": ["1", "2", "3", "4", "5"], "red": ["Q", "W", "E", "R", "T"]}
 GAME_PROCESS = "League of Legends.exe"
 
 
@@ -47,8 +54,11 @@ def _find_game_window() -> int | None:
     return found[0] if found else None
 
 
-def press(key: str) -> bool:
-    """게임 창을 앞으로 가져와 key 를 한 번 누른다. 창이 없거나 Windows 가 아니면 False."""
+def press(key: str, *, steal_focus: bool = True) -> bool:
+    """게임 창을 앞으로 가져와 key 를 한 번 누른다. 창이 없거나 Windows 가 아니면 False.
+
+    steal_focus=False 면 게임 창이 이미 맨 앞일 때만 보낸다 (구간 이동 직후에 창을
+    앞으로 가져오면 게임이 튕겼기 때문)."""
     if sys.platform != "win32":
         return False
     import ctypes
@@ -69,6 +79,8 @@ def press(key: str) -> bool:
     if hwnd is None:
         return False
     user32 = ctypes.windll.user32
+    if not steal_focus and user32.GetForegroundWindow() != hwnd:
+        return False
     if not _bring_to_front(hwnd):
         # 2026-12-24: 확인 없이 보내면 키가 다른 창(편집기 등)으로 갈 수 있다 → 보내지 않는다
         return False
@@ -128,5 +140,11 @@ def close_game(timeout_s: float = 15.0) -> bool:
     return ok
 
 
-def set_fog(team: str) -> bool:
-    return press(FOG_KEY[team])
+def set_fog(team: str, *, steal_focus: bool = True) -> bool:
+    return press(FOG_KEY[team], steal_focus=steal_focus)
+
+
+def refresh_fog(team: str) -> bool:
+    """구간 이동 뒤 시야 키를 한 번 더 (창이 이미 앞일 때만).
+    뒤로 이동하면 리플레이가 처음부터 다시 돌며 시야가 '둘 다'로 돌아간다(2026-12-24 실측)."""
+    return set_fog(team, steal_focus=False)

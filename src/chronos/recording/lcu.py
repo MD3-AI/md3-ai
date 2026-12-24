@@ -171,6 +171,13 @@ class LcuClient:
             )
         return out
 
+    def map_id(self, game_id: int) -> int | None:
+        """경기 맵 번호 (11 = 소환사의 협곡, 12 = 칼바람 나락)."""
+        try:
+            return int(self.get(f"/lol-match-history/v1/games/{game_id}")["mapId"])
+        except (KeyError, TypeError, ValueError):
+            return None
+
     # ---------------------------------------------------------------- 리플레이
     def replay_state(self, game_id: int) -> str:
         """download / downloading / watch / incompatible / missingOrExpired / ..."""

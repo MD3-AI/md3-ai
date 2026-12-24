@@ -15,10 +15,22 @@ from typing import Any
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse
+from pydantic import BaseModel, Field
 
 from chronos.recording.service import RecorderService, SessionNotFound
 
 STATIC = Path(__file__).parent / "static"
+
+
+class ReplayStart(BaseModel):
+    game_id: int = Field(ge=0)
+    follow: str = Field(default="me", max_length=40)
+    start_s: float = Field(default=0.0, ge=0)
+    minutes: float | None = Field(default=None, gt=0, le=120)
+
+
+class FogAnswer(BaseModel):
+    confirmed: bool
 
 
 def create_app(service: RecorderService, token: str | None = None) -> FastAPI:
@@ -121,6 +133,28 @@ def create_app(service: RecorderService, token: str | None = None) -> FastAPI:
     @app.post("/api/folder/open", dependencies=api)
     def open_root() -> dict[str, Any]:
         return {"result": service.open_folder()}
+
+    @app.get("/api/replay/games", dependencies=api)
+    def replay_games(n: int = 10) -> list[dict[str, Any]]:
+        return service.replay_games(n)
+
+    @app.get("/api/replay/games/{game_id}/people", dependencies=api)
+    def replay_people(game_id: int) -> list[dict[str, Any]]:
+        return service.replay_people(game_id)
+
+    @app.get("/api/replay/status", dependencies=api)
+    def replay_status() -> dict[str, Any]:
+        return service.replay_status()
+
+    @app.post("/api/replay/start", dependencies=api)
+    def replay_start(body: ReplayStart) -> dict[str, Any]:
+        return service.start_replay(
+            body.game_id, body.follow, body.start_s, body.minutes
+        )
+
+    @app.post("/api/sessions/{sid}/fog", dependencies=api)
+    def fog(sid: str, body: FogAnswer) -> dict[str, Any]:
+        return service.confirm_fog(sid, body.confirmed)
 
     @app.delete("/api/sessions/{sid}", dependencies=api)
     def delete(sid: str) -> dict[str, Any]:

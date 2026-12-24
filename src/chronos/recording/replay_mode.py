@@ -32,7 +32,7 @@ from pathlib import Path
 from typing import Any
 
 from chronos.paths import artifact_root
-from chronos.recording import replay_keys
+from chronos.recording import fog_check, replay_keys, video_stats
 from chronos.recording.lcu import LcuClient, Participant
 from chronos.recording.live_client import _player_map, sanitize_event
 from chronos.recording.replay_api import Playback, ReplayApi
@@ -56,6 +56,7 @@ SETTLE_POLLS = 3  # 연속 안정 응답 수 (2초 간격)
 SETTLE_EXTRA_S = 5.0  # 안정 뒤 여유
 WAIT_SEEK_S = 30
 NEAR_END_S = 3.0  # 이만큼 끝에 가까우면 API 가 답을 안 해도 다 녹화된 것으로 본다
+CAMERA_CHECK_MS = 2000  # 녹화 중 카메라 고정 확인 간격
 SILENT_LIMIT_S = 20  # 녹화 중간에 API 가 이보다 오래 답이 없으면 닫힌 것으로 본다
 END_MARGIN_S = 0.5  # 길이 - 이 값에 닿으면 끝으로 본다
 
@@ -101,13 +102,23 @@ class ReplayRecorder:
         *,
         root: Path | None = None,
         set_fog: Callable[[str], bool] = replay_keys.set_fog,
+        refresh_fog: Callable[[str], bool] = replay_keys.refresh_fog,
+        press: Callable[[str], bool] = lambda k: replay_keys.press(
+            k, steal_focus=False
+        ),
         close_game: Callable[[], bool] | None = replay_keys.close_game,
+        check_fog: Callable[[Path], fog_check.FogCheck] = fog_check.check_video,
+        measure_video: Callable[
+            [Path], video_stats.VideoStats | None
+        ] = video_stats.measure,
         clock_ms: Callable[[], int] = lambda: int(time.monotonic() * 1000),
         sleep: Callable[[float], None] = time.sleep,
         log: Callable[[str], None] = print,
     ):
         self.lcu, self.api = lcu, api
         self.close_game = close_game  # None 이면 녹화 뒤 리플레이 창을 그대로 둔다
+        self.check_fog, self.measure_video = check_fog, measure_video
+        self.refresh_fog, self.press = refresh_fog, press
         self.root = root or artifact_root()
         self.set_fog, self.clock_ms, self.sleep, self.log = (
             set_fog,
@@ -161,6 +172,8 @@ class ReplayRecorder:
             raise RuntimeError(
                 "Replay API 가 열리지 않음 (game.cfg 의 EnableReplayApi=1 확인)"
             )
+        # 리플레이는 뜨자마자 저절로 재생된다 → 바로 멈추고, 설정은 멈춘 상태에서 끝낸다
+        self.api.set_playback(paused=True)
         self._wait_stable()
 
     def _wait_stable(self, timeout_s: float = 60.0) -> None:
@@ -176,6 +189,68 @@ class ReplayRecorder:
             self.sleep(2.0)
             waited += 2.0
         self.sleep(SETTLE_EXTRA_S)
+
+    # ---------------------------------------------------------------- 카메라
+    # 2026-12-24 실측: 리플레이 기본 카메라는 자동 연출이라 API 로 고른 챔피언도 몇 초 뒤
+    # 풀려 하이라이트를 따라 다른 캐릭터로 옮겨 다녔다(`focus` 모드는 한 자리에 멈춤, `tps`
+    # 는 튕김). 관전 단축키대로 수동 카메라(S) 에서 선수 키를 두 번 누르니 20초 동안 한 번도
+    # 안 풀렸다. 선수 키 순서 = Live Client 선수 목록의 팀 안 순서 (블루 1~5, 레드 Q~T).
+    def _camera_target(self, who: Participant) -> tuple[str | None, str | None]:
+        """(선수 키, 확인용 이름). 이름은 메모리에서 비교만 하고 저장·출력하지 않는다."""
+        team_raw = {"blue": "ORDER", "red": "CHAOS"}.get(who.team)
+        mates = [p for p in self.api.player_list() if p.get("team") == team_raw]
+        for i, p in enumerate(mates[:5]):
+            raw = str(p.get("rawChampionName", ""))
+            if raw.split("_")[-1].lower() == who.champion_alias.lower():
+                name = p.get("riotIdGameName") or p.get("summonerName")
+                return replay_keys.PLAYER_KEYS[who.team][i], name
+        return None, None
+
+    def _camera_on(self, target: tuple[str | None, str | None]) -> bool:
+        r = self.api.render() or {}
+        sel = r.get("selectionName") or ""
+        name = target[1]
+        return bool(sel) and (name is None or sel == name)
+
+    def _followed_dead(self, who: Participant) -> bool | None:
+        """따라가는 챔피언이 지금 죽어 있는지 (Live Client 선수 목록, 리플레이에서도 답함)."""
+        team_raw = {"blue": "ORDER", "red": "CHAOS"}.get(who.team)
+        for p in self.api.player_list():
+            raw = str(p.get("rawChampionName", ""))
+            if (
+                p.get("team") == team_raw
+                and raw.split("_")[-1].lower() == who.champion_alias.lower()
+            ):
+                return bool(p.get("isDead"))
+        return None
+
+    @staticmethod
+    def _camera_line(
+        ge: Any, t: int, g: int, *, follow: bool, reason: str, sent: bool
+    ) -> None:
+        """카메라가 바뀐 때 (follow=false 구간 영상은 고른 챔피언 화면이 아님)."""
+        line = {
+            "t_ms": max(0, t),
+            "kind": "camera",
+            "game_time_ms": g,
+            "payload": {"follow": follow, "reason": reason, "key_sent": sent},
+        }
+        ge.write(json.dumps(line) + "\n")
+
+    def _lock_camera(
+        self, who: Participant, target: tuple[str | None, str | None]
+    ) -> bool:
+        key = target[0]
+        if key is not None and self.press("S"):  # 수동 카메라
+            self.sleep(0.3)
+            self.press(key)
+            self.sleep(0.15)
+            self.press(key)  # 두 번 = 계속 따라가기
+            self.sleep(0.8)
+            if self._camera_on(target):
+                return True
+        # 키를 못 보냈으면(창이 앞이 아님) API 로라도 붙인다 (몇 초 뒤 풀릴 수 있음)
+        return self.api.attach_camera(who.champion_alias)
 
     def _seek(self, time_s: float) -> Playback:
         """time_s 로 이동(멈춤)하고, 이동이 끝날 때까지 기다린다."""
@@ -212,11 +287,12 @@ class ReplayRecorder:
 
         warnings: list[str] = []
 
+        # 재생 전에 멈춘 상태에서 시야·구간·카메라를 모두 맞춘 뒤 녹화와 재생을 시작한다.
         # 순서 (2026-12-24 실측): 구간 이동 직후에 게임 창이 앞으로 오면서 키를 받으면
-        # 게임이 튕겼다(SentryHandleException). 재생 중에 먼저 창을 앞으로 가져와 시야 키를
-        # 보내고, 그다음 이동·카메라 고정을 하니 문제없었다. 시야 설정은 이동 뒤에도 유지된다.
+        # 게임이 튕겼다(SentryHandleException). 그래서 창을 앞으로 가져오는 것(시야 키)은
+        # 화면이 안정된 뒤·이동 전에 하고, 이동 뒤에는 창이 이미 앞일 때만 키를 보낸다.
         # Replay API 의 fogOfWar 는 '둘 다' 화면에서도 True 라 시야 확인에 못 쓴다.
-        self.api.set_playback(paused=False, speed=1.0)
+        self.api.set_playback(paused=True)
         fog_ok = self.set_fog(who.team)
         self.log(f"팀 시야 키({who.team}): 보냄={fog_ok}")
         if not fog_ok:
@@ -225,15 +301,20 @@ class ReplayRecorder:
             )
         self.sleep(2)
         self._seek(start_s)
+        again = self.refresh_fog(who.team)  # 뒤로 이동하면 시야가 '둘 다'로 돌아가므로
+        self.log(
+            f"이동 뒤 시야 키 다시: {'보냄' if again else '창이 앞이 아니라 건너뜀'}"
+        )
         self.sleep(1)
+        target = self._camera_target(who)
         cam = False
         for _ in range(3):
-            cam = self.api.attach_camera(who.champion_alias)
+            cam = self._lock_camera(who, target)
             if cam:
                 break
             self.sleep(0.5)
         if not cam:
-            warnings.append("카메라 고정 실패")
+            warnings.append("카메라 고정 실패 — 자동 연출 카메라일 수 있음")
         pb = self.api.playback()
         if pb is None:
             raise RuntimeError("Replay API 응답 없음 (게임이 튕겼을 수 있음)")
@@ -261,6 +342,8 @@ class ReplayRecorder:
         ):
             last_clock = -10_000
             last_game_s, silent_s = start_s, 0.0
+            # 첫 확인은 재생 1초 뒤 (멈춘 상태에서 붙인 고정이 재생하면서 풀린 적이 있음)
+            reattached, last_cam_check, following = 0, -CAMERA_CHECK_MS, True
             while True:
                 self.sleep(1)
                 pb = self.api.playback()
@@ -293,10 +376,40 @@ class ReplayRecorder:
                     msg = "재생이 멈추거나 이동·배속됨 — 그 구간은 시간 맞추기에서 나뉨"
                     if msg not in warnings:
                         warnings.append(msg)
+                # 따라가는 챔피언이 죽으면 자동 연출 카메라로 하이라이트를 보여 주고,
+                # 부활하면 다시 그 챔피언에 붙인다 (A 요청 2026-12-24). 바뀐 때를 기록한다.
+                dead = self._followed_dead(who)
+                if dead is True and following:
+                    following = False
+                    directed = self.press("D")
+                    self._camera_line(
+                        ge, t, g, follow=False, reason="followed_dead", sent=directed
+                    )
+                elif dead is False and not following:
+                    following = True
+                    ok = self._lock_camera(who, target)
+                    self._camera_line(
+                        ge, t, g, follow=True, reason="respawned", sent=ok
+                    )
+                    last_cam_check = t
+                if following and t - last_cam_check >= CAMERA_CHECK_MS:
+                    # 카메라가 풀리면 자동 연출 카메라가 다른 캐릭터로 옮겨 다닌다 → 다시 붙인다
+                    last_cam_check = t
+                    if not self._camera_on(target):
+                        reattached += 1
+                        self._lock_camera(who, target)
+                        self._camera_line(
+                            ge, t, g, follow=True, reason="relock", sent=True
+                        )
                 r = self.api.recording() or {}
                 if pb.time_s >= length_s - END_MARGIN_S or not r.get("recording", True):
                     break
             self._write_events(ge, t0)
+        if reattached:
+            self.log(f"카메라가 {reattached}번 풀려 다시 붙임")
+            warnings.append(
+                f"녹화 중 카메라 고정이 {reattached}번 풀려 다시 붙임 (그 사이 1~2초는 다른 화면일 수 있음)"
+            )
         end_t = self.clock_ms() - t0
 
         video = self._collect_video(sdir)
@@ -312,7 +425,32 @@ class ReplayRecorder:
                 if closed
                 else "리플레이 창을 못 닫음 — 직접 닫아 주세요"
             )
-        mode = capture_mode_for(fog_confirmed if fog_ok else None, who.team)
+        # 시야 확인: 사람이 답했으면 그 답, 아니면 녹화 영상의 미니맵으로 자동 확인
+        team = who.team if who.team in ("blue", "red") else None
+        map_id = self.lcu.map_id(game_id)
+        # 미니맵 구석 기준은 소환사의 협곡에서만 실측했다 (칼바람은 맵 모양이 달라 안 씀)
+        fog = (
+            self.check_fog(video)
+            if video is not None and map_id == fog_check.SUMMONERS_RIFT
+            else None
+        )
+        if fog is not None:
+            self.log(
+                f"시야 자동 확인: {fog.result} (일치 {fog.agree:.0%}, {fog.frames}장)"
+            )
+        # 미리 받은 사람 답은 키가 실제로 들어갔을 때만 믿는다
+        if fog_confirmed is not None and fog_ok:
+            verified, verified_by = fog_confirmed, "user"
+        elif fog is not None and fog.result != "unknown" and team:
+            verified, verified_by = fog.result == team, "minimap_check"
+            if not verified:
+                warnings.append(
+                    f"미니맵 확인 결과 {fog.result} 시야 — 요청한 {team} 팀 시야가 아님"
+                )
+        else:
+            verified, verified_by = None, None
+        stats = self.measure_video(video) if video is not None else None
+        mode = capture_mode_for(verified, who.team)
         session = {
             "schema_version": FORMAT_VERSION,
             "session_id": sid,
@@ -330,6 +468,7 @@ class ReplayRecorder:
                 "game_id": game_id,
                 "player_team": who.team if who.is_me else None,
                 "player_participant_id": who.participant_id if who.is_me else None,
+                "map_id": map_id,
                 "resolved_by": "lcu_match_history",
             },
             "replay": {
@@ -340,10 +479,9 @@ class ReplayRecorder:
                 "followed_team": who.team if who.team in ("blue", "red") else None,
                 "fog_requested": who.team if who.team in ("blue", "red") else None,
                 "fog_method": "replay_key",
-                "fog_verified": fog_confirmed if fog_ok else None,
-                "fog_verified_by": "user"
-                if fog_confirmed is not None and fog_ok
-                else None,
+                "fog_verified": verified,
+                "fog_verified_by": verified_by,
+                "fog_check": fog.to_dict() if fog is not None else None,
                 "camera_attached": cam,
                 "record_start_game_s": round(start_s, 3),
                 "record_end_game_s": round(length_s, 3),
@@ -358,7 +496,12 @@ class ReplayRecorder:
                 "fps": 30.0,
                 "capture_region_px": [0, 0, 1920, 1080],
                 "video_start_t_ms": 0,
-                "duration_ms": max(0, end_t),
+                # 실제 파일 값 (머리글 30fps 가 아님). 못 재면 벽시계 추정
+                **(
+                    stats.to_video_fields()
+                    if stats is not None
+                    else {"duration_ms": max(0, end_t)}
+                ),
             },
             "inputs": {"enabled": False},
             "game_events": {

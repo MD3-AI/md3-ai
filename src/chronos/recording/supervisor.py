@@ -59,6 +59,9 @@ class AutoRecorder:
     make_core: Callable[[], CoreLike]
     start_after: int = 2
     stop_after: int = 5
+    # True 를 돌려주면 자동 시작하지 않는다 (리플레이 모드 녹화 중·리플레이 화면).
+    # 2026-12-24: 리플레이 하나가 본인 게임으로 잘못 자동 녹화된 일이 있었다.
+    blocked: Callable[[], bool] | None = None
     auto: bool = True
     on_log: Callable[[str], None] = lambda msg: None
     state: GameState = GameState.NO_GAME
@@ -117,6 +120,7 @@ class AutoRecorder:
             self.core is None
             and not self.hold_until_game_ends
             and self._playing_streak >= self.start_after
+            and not (self.blocked is not None and self.blocked())
         ):
             with self._lock:
                 if self.core is None:
@@ -141,6 +145,9 @@ class SessionRow:
     duration_s: float | None
     player_team: str | None
     problems: int  # 형식 검사 문제 수 (-1 = session.json 읽기 실패)
+    capture_mode: str | None = (
+        None  # pov_recording / team_fog_replay / observer_replay / unknown
+    )
 
 
 def list_sessions(artifact_root: Path, *, check: bool = True) -> list[SessionRow]:
@@ -156,7 +163,7 @@ def list_sessions(artifact_root: Path, *, check: bool = True) -> list[SessionRow
         try:
             data = json.loads(f.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError):
-            rows.append(SessionRow(d.name, "unreadable", "", None, None, -1))
+            rows.append(SessionRow(d.name, "unreadable", "", None, None, -1, None))
             continue
         ms = (data.get("video") or {}).get("duration_ms")
         rows.append(
@@ -167,6 +174,7 @@ def list_sessions(artifact_root: Path, *, check: bool = True) -> list[SessionRow
                 duration_s=None if ms is None else ms / 1000,
                 player_team=(data.get("game") or {}).get("player_team"),
                 problems=len(check_session_dir(d, artifact_root)) if check else 0,
+                capture_mode=data.get("capture_mode"),
             )
         )
     rows.sort(key=lambda r: r.started_at_utc, reverse=True)
@@ -200,6 +208,9 @@ class SessionDetail:
     # 시간 맞추기 결과 (session.json sync 칸)
     sync_status: str | None = None
     sync_residual_ms: float | None = None
+    video_delay_ms: float | None = None
+    capture_mode: str | None = None
+    replay: dict[str, Any] | None = None  # 리플레이 모드 정보 (따라간 챔피언·시야 확인)
 
 
 def _count_lines(path: Path) -> int:
@@ -238,6 +249,9 @@ def session_detail(session_dir: Path, artifact_root: Path) -> SessionDetail:
         dropped_frames=video.get("dropped_frames"),
         sync_status=(data.get("sync") or {}).get("status"),
         sync_residual_ms=(data.get("sync") or {}).get("fit_residual_ms_p95"),
+        video_delay_ms=(data.get("sync") or {}).get("video_delay_ms"),
+        capture_mode=data.get("capture_mode"),
+        replay=data.get("replay"),
     )
 
 

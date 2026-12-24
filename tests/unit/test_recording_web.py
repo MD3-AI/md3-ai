@@ -218,3 +218,116 @@ def test_page_stays_light_while_recording():
     assert "infinite" not in html
     assert "S.recording ? REC_POLL_MS" in html  # 상태
     assert "setTimeout(pollLive, REC_POLL_MS)" in html  # 그래프·궤적
+
+
+# ---------------------------------------------------------------- 리플레이 모드
+class _Game:
+    def __init__(self, gid):
+        self.game_id, self.created_ms, self.game_mode = gid, 0, "CLASSIC"
+        self.map_id, self.duration_s = 11, 900
+
+
+class _Person:
+    def __init__(self, pid, alias, team, me=False):
+        self.participant_id, self.champion_alias, self.champion_name = pid, alias, alias
+        self.team, self.is_me, self.champion_id = team, me, pid
+
+
+class _FakeLcu:
+    def recent_games(self, n):
+        return [_Game(42)]
+
+    def replay_state(self, gid):
+        return "watch"
+
+    def participants(self, gid):
+        return [_Person(1, "Ahri", "blue"), _Person(7, "LeeSin", "red", me=True)]
+
+
+class _FakeReplay:
+    """가짜 리플레이 녹화기: 실제 게임 없이 세션 하나를 만든다."""
+
+    def __init__(self, store, log, gate):
+        self.store, self.log, self.gate, self.calls = store, log, gate, []
+
+    def run(self, game_id, follow, *, start_s=0.0, end_s=None):
+        from types import SimpleNamespace
+
+        self.calls.append((game_id, follow, start_s, end_s))
+        self.log("녹화 시작")
+        self.gate.wait(5)
+        d = write_synthetic_session(self.store)
+        return SimpleNamespace(session_dir=d, status="completed", warnings=["w"])
+
+
+def test_replay_mode_through_web(tmp_path):
+    import threading
+    import time
+
+    gate = threading.Event()
+    made = []
+
+    def factory(lcu, log):
+        made.append(_FakeReplay(tmp_path, log, gate))
+        return made[-1]
+
+    svc = RecorderService(
+        tmp_path, demo=True, lcu_factory=_FakeLcu, replay_factory=factory
+    )
+    c = TestClient(create_app(svc, TOKEN))
+    games = c.get("/api/replay/games", headers=H).json()
+    assert games[0]["game_id"] == 42 and games[0]["replay_state"] == "watch"
+    people = c.get("/api/replay/games/42/people", headers=H).json()
+    assert {"participant_id", "champion_alias", "team", "is_me"} <= set(people[1])
+    assert not any(
+        "name" in k and "champion" not in k for k in people[1]
+    )  # 소환사 이름 없음
+
+    r = c.post(
+        "/api/replay/start",
+        headers=H,
+        json={"game_id": 42, "follow": "me", "start_s": 300, "minutes": 3},
+    )
+    assert r.status_code == 200 and r.json()["running"]
+    # 리플레이 녹화 중에는 두 번째 시작·화면 녹화가 막힌다
+    assert (
+        c.post("/api/replay/start", headers=H, json={"game_id": 42}).status_code == 409
+    )
+    assert svc._auto_blocked()
+    gate.set()
+    for _ in range(50):
+        if not svc.replay_running():
+            break
+        time.sleep(0.05)
+    job = c.get("/api/replay/status", headers=H).json()["job"]
+    assert job["state"] == "done" and job["session_id"].startswith("rec_")
+    assert made[0].calls == [(42, "me", 300.0, 480.0)]
+    assert (
+        c.post(
+            "/api/replay/start", headers=H, json={"game_id": 42, "minutes": 999}
+        ).status_code
+        == 422
+    )
+    svc.shutdown()
+
+
+def test_replay_mode_unavailable_in_plain_demo(client):
+    assert client.get("/api/replay/games", headers=H).status_code == 409
+
+
+def test_auto_recording_skips_replay_screen(tmp_path):
+    def fetch():
+        return {
+            "activePlayer": {"riotId": "Tester#KR1"},
+            "allPlayers": [
+                {"riotId": "Tester#KR1", "championName": "A", "team": "ORDER"}
+            ],
+            "gameData": {"gameTime": 5.0},
+        }
+
+    svc = RecorderService(tmp_path, demo=True, fetch=fetch, replay_screen=lambda: True)
+    for _ in range(4):
+        svc.tick()
+    assert not svc.status()["recording"]
+    assert sum("리플레이 화면" in e["msg"] for e in svc.logs()) == 1
+    svc.shutdown()
