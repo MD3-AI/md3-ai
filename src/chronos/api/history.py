@@ -100,16 +100,12 @@ def counter(player_data, name):
     return value
 
 
-def client_for(riot_id):
+def riot_client():
     key = api_key()
     if not key:
         raise HTTPException(
             503, "실제 전적 조회가 비활성화되어 있습니다. 예제 계정으로 체험하세요."
         )
-    if riot_id.count("#") != 1 or not all(
-        v.strip() and v.strip() not in (".", "..") for v in riot_id.split("#")
-    ):
-        raise HTTPException(422, "게임 이름#태그 형식으로 입력하세요.")
     if not key.isascii() or not key.isprintable() or any(c.isspace() for c in key):
         raise HTTPException(
             503, "Riot API 키에 공백이나 잘못된 문자가 있습니다. 키를 다시 입력하세요."
@@ -120,6 +116,16 @@ def client_for(riot_id):
         timeout=8,
         follow_redirects=False,
     )
+
+
+def client_for(riot_id):
+    client = riot_client()
+    if riot_id.count("#") != 1 or not all(
+        v.strip() and v.strip() not in (".", "..") for v in riot_id.split("#")
+    ):
+        client.close()
+        raise HTTPException(422, "게임 이름#태그 형식으로 입력하세요.")
+    return client
 
 
 def account(client, riot_id):

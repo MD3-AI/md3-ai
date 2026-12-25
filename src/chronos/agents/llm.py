@@ -12,7 +12,7 @@ from chronos.paths import ROOT
 
 DEFAULT_URL = "http://127.0.0.1:11434"
 TIMEOUT_S = 120.0  # 그래픽카드 없이 CPU 로 도는 경우까지 본 한 번 호출 제한
-MAX_TOKENS = 500
+MAX_TOKENS = 900
 
 
 class LLMError(RuntimeError):
@@ -61,7 +61,13 @@ class OllamaClient:
             "messages": messages,
             "format": schema,
             "stream": False,
-            "options": {"temperature": 0, "seed": 0, "num_predict": MAX_TOKENS},
+            # 생각하는 모델(qwen3 등)이 생각만 하다 글자 수를 다 쓰고 빈 답을 내는 일을 막는다
+            "think": False,
+            "options": {
+                "temperature": 0,
+                "seed": 0,
+                "num_predict": MAX_TOKENS,
+            },
         }
         try:
             # trust_env=False: 프록시 설정이 있어도 바깥으로 나가지 않게 한다

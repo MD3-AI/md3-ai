@@ -11,6 +11,7 @@ from sqlalchemy import select
 
 from chronos.api.clip_coach import router as clip_router
 from chronos.api.history import router
+from chronos.api.match_review import router as fights_router
 from chronos.api.video import router as video_router
 from chronos.collectors.fixture import load_fixture
 from chronos.paths import ROOT
@@ -50,6 +51,7 @@ def create_app(url=None):
     app.include_router(router)
     app.include_router(video_router)
     app.include_router(clip_router)
+    app.include_router(fights_router)
 
     @app.get("/", include_in_schema=False)
     def home():

@@ -1,14 +1,34 @@
-"""본인 시점 영상에서 직접 답한 상황만 로컬 코치에 전달한다."""
+"""영상 복기 코치.
 
+- /coach/clip: 사용자가 답한 상황에 맞는 연습 과제를 고른다. 영상은 보지 않는다.
+- /coach/analyze: 브라우저가 보낸 화면 여러 장을 이 PC 에서 재고 로컬 모델이 분석한다.
+  화면은 메모리에서만 쓰고 저장하거나 외부로 보내지 않는다.
+"""
+
+import base64
+import binascii
+import os
+from functools import lru_cache
+from pathlib import Path
 from threading import BoundedSemaphore
-from typing import Literal
+from typing import Annotated, Literal
 
+import cv2
+import numpy as np
+from dotenv import dotenv_values
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
 from chronos.agents.coach import Choice, CoachingCard
+from chronos.agents.llm import OllamaClient, client_from_env
 from chronos.agents.priority import select_order
+from chronos.agents.scene_analyst import analyze_scene
 from chronos.api.video import local_only
+from chronos.features.clip_facts import Snapshot, build_clip_facts, snapshot
+from chronos.paths import ROOT, artifact_root, project_path
+from chronos.schemas import CaptureMode
+from chronos.vision.onnx_health_bars import OnnxScreenBarDetector
+from chronos.vision.yolo_health_bars import RuleScreenBarDetector, ScreenBarDetector
 
 router = APIRouter(dependencies=[Depends(local_only)])
 MODEL = "qwen3:8b"
@@ -98,6 +118,99 @@ def review_clip(scene: ClipScene):
             "compare": [item.title for item in card.choices]
             if "order_sensitive" in trace["warnings"]
             else [],
+        }
+    finally:
+        slot.release()
+
+
+HP_MODEL_KEY = "CHRONOS_HP_MODEL"
+VIEWS = {
+    "live": CaptureMode.POV_RECORDING,
+    "team": CaptureMode.TEAM_FOG_REPLAY,
+    "all": CaptureMode.OBSERVER_REPLAY,
+    "unknown": CaptureMode.UNKNOWN,
+}
+MAX_SIDE = 4096
+
+
+class Shot(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    at_ms: int = Field(ge=0, le=86_400_000)
+    jpeg: Annotated[str, Field(min_length=100, max_length=2_000_000)]
+
+
+class ClipMoment(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    decision_ms: int = Field(ge=0, le=86_400_000)
+    view: Literal["live", "team", "all", "unknown"]
+    team: Literal["blue", "red"] | None = None
+    shots: list[Shot] = Field(min_length=1, max_length=24)
+
+
+@lru_cache(maxsize=1)
+def bar_detector() -> ScreenBarDetector:
+    """학습한 모델이 있으면 쓰고, 없으면 색 규칙으로 찾는다."""
+    value = os.getenv(HP_MODEL_KEY) or dotenv_values(ROOT / ".env").get(HP_MODEL_KEY)
+    path = (
+        project_path(value) if value else artifact_root() / "vision/models/hp_bars.onnx"
+    )
+    return (
+        OnnxScreenBarDetector(Path(path)) if path.is_file() else RuleScreenBarDetector()
+    )
+
+
+def scene_model():
+    return client_from_env() or OllamaClient(MODEL)
+
+
+def decode(jpeg: str) -> np.ndarray:
+    try:
+        data = np.frombuffer(base64.b64decode(jpeg, validate=True), np.uint8)
+        image = cv2.imdecode(data, cv2.IMREAD_COLOR)
+    except (binascii.Error, ValueError, cv2.error) as exc:
+        raise HTTPException(422, "화면을 읽을 수 없습니다.") from exc
+    if image is None or not 320 <= max(image.shape[:2]) <= MAX_SIDE:
+        raise HTTPException(422, "화면을 읽을 수 없습니다.")
+    return image
+
+
+@router.post("/coach/analyze")
+def analyze_clip(moment: ClipMoment):
+    mode = VIEWS[moment.view]
+    if mode is not CaptureMode.POV_RECORDING and moment.team is None:
+        raise HTTPException(422, "리플레이 화면은 우리 팀 색을 골라야 합니다.")
+    if not slot.acquire(blocking=False):
+        raise HTTPException(429, "다른 장면을 검토 중입니다.")
+    try:
+        try:
+            detector = bar_detector()
+        except (OSError, ValueError, cv2.error) as exc:
+            raise HTTPException(503, "체력바 모델 파일을 열 수 없습니다.") from exc
+        shots: list[Snapshot] = [
+            snapshot(s.at_ms, decode(s.jpeg), detector, mode, moment.team)
+            for s in moment.shots
+        ]
+        facts = build_clip_facts(
+            [s for s in shots if s.at_ms <= moment.decision_ms],
+            [s for s in shots if s.at_ms > moment.decision_ms],
+            scene_id=f"clip_{moment.decision_ms}",
+            decision_ms=moment.decision_ms,
+            capture_mode=mode,
+            detector_name=detector.name,
+        )
+        try:
+            llm = scene_model()
+        except ValueError as exc:
+            raise HTTPException(503, "언어 모델 설정을 확인하세요.") from exc
+        analysis, trace = analyze_scene(facts, llm)
+        return {
+            "facts": facts.text(),
+            "outcome": facts.outcome,
+            "hold_reason": facts.hold_reason,
+            "analysis": analysis.model_dump() if analysis else None,
+            "trace": trace,
+            "detector": detector.name,
+            "rough_detector": isinstance(detector, RuleScreenBarDetector),
         }
     finally:
         slot.release()
