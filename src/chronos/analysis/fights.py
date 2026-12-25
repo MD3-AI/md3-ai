@@ -17,11 +17,12 @@ from math import hypot
 from typing import Any
 
 from chronos.analysis.benchmarks import landed_rate
-from chronos.analysis.coaching import Coach, Skill, scene, tip
+from chronos.analysis.coaching import Coach, Skill, clock, scene, tip
 
 BLUE, RED = 100, 200
 GAP_MS = 15_000  # 처치 사이가 이보다 길면 다른 교전
 NEAR = 4_000  # 게임 좌표. 이보다 먼 처치는 다른 교전
+CHASE = 7_000  # 같은 선수가 이어서 싸웠으면 이 거리까지 한 교전
 AFTER_MS = 60_000
 UNSPENT = 1_500
 # 레벨별 기본 부활 시간(초). 후반 증가분은 넣지 않아 실제보다 짧을 수 있다
@@ -167,7 +168,13 @@ class MatchView:
             for fight in reversed(done):
                 if any(
                     kill["timestamp"] - k["timestamp"] <= GAP_MS
-                    and _distance(k, kill) <= NEAR
+                    and (
+                        _distance(k, kill) <= NEAR
+                        or (
+                            _distance(k, kill) <= CHASE
+                            and self.involved(k) & self.involved(kill)
+                        )
+                    )
                     for k in fight.kills
                 ):
                     fight.kills.append(kill)
@@ -287,7 +294,14 @@ class FightReview:
         if self.result() <= 0 or self.gained or len(down) - len(ours) < 2:
             return None
         window = round((min(down.values()) - end) / 1000)
-        if window < 10:
+        if window < 20:
+            return None
+        # 다른 곳에서 바로 아군이 죽었으면 오브젝트를 먹을 여유가 있었다고 볼 수 없다
+        if any(
+            self._team(k["victimId"]) == self.team
+            and end <= k["timestamp"] <= end + 20_000
+            for k in self.view.kills
+        ):
             return None
         text = (
             f"첫 상대가 살아나기까지 약 {window}초가 있었지만 60초 안에 얻은 오브젝트가 없었어요. "
@@ -310,24 +324,34 @@ class FightReview:
 
 
 def _merge_repeats(rows: list[dict[str, Any]]) -> None:
-    """같은 칭찬은 한 번만 보여 주고 몇 번 통했는지 적는다."""
+    """같은 말은 가장 큰 교전에 한 번만 보여 주고, 되풀이된 시각과 장면을 함께 붙인다."""
     for side in ("blue", "red"):
-        first: dict[tuple[str, str], dict[str, str]] = {}
-        times: dict[tuple[str, str], int] = {}
+        found: dict[tuple[str, ...], list[tuple[dict[str, Any], dict[str, Any]]]] = {}
         for row in rows:
-            kept = []
             for t in row[side]["advice"]:
-                key = (t["who"], t["do"])
-                if t["kind"] == "good" and key in first:
-                    times[key] += 1
-                    continue
-                if t["kind"] == "good":
-                    first[key], times[key] = t, 1
-                kept.append(t)
-            row[side]["advice"] = kept
-        for key, t in first.items():
-            if times[key] > 1:
-                t["when"] += f" · 이 경기에서 {times[key]}번 통함"
+                # 확인할 항목은 할 말이 모두 같으므로 스킬까지 같아야 되풀이다
+                topic = t["when"].split("까지 ")[-1] if t["kind"] == "check" else ""
+                found.setdefault((t["kind"], t["who"], t["do"], topic), []).append(
+                    (row, t)
+                )
+        dropped = set()
+        for (kind, *_), same in found.items():
+            minor = [t.pop("minor", False) for _, t in same]
+            if len(same) == 1:
+                if minor[0]:  # 한 번뿐인 흔한 연계
+                    dropped.add(id(same[0][1]))
+                continue
+            _, keep = max(same, key=lambda x: x[0]["weight"])
+            rest = [(row, t) for row, t in same if t is not keep]
+            dropped |= {id(t) for _, t in rest}
+            times = ", ".join(clock(row["start_ms"]) for row, _ in rest)
+            word = "통함" if kind == "good" else "나옴"
+            keep["when"] += f" · 이 경기에서 {len(same)}번 {word} (다른 때: {times})"
+            keep["clips"] = [c for _, t in same for c in t["clips"]]
+        for row in rows:
+            row[side]["advice"] = [
+                t for t in row[side]["advice"] if id(t) not in dropped
+            ]
 
 
 def review_match(
@@ -336,6 +360,7 @@ def review_match(
     names: Mapping[str, str] | None = None,
     kits: Mapping[str, tuple[Skill, ...]] | None = None,
     normal: Mapping[str, Any] | None = None,
+    items: Mapping[int, Any] | None = None,
 ) -> dict[str, Any]:
     view = MatchView(match, timeline, names, kits)
     coach = Coach(view, place_of, lambda key, slot: landed_rate(normal, key, slot))
@@ -359,13 +384,23 @@ def review_match(
         )
     _merge_repeats(rows)
     # phases 가 이 모듈의 MatchView 를 쓰므로 여기서 불러온다
+    from chronos.analysis.economy import Economy
     from chronos.analysis.phases import Phases
+
+    phases = Phases(view, coach, rows, normal).review()
+    healed = {
+        p["participantId"]: p.get("totalHeal") or 0
+        for p in match["info"]["participants"]
+    }
+    economy = Economy(view, items, healed)
+    for side, team in (("blue", BLUE), ("red", RED)):
+        phases[side]["economy"] = economy.review(team)
 
     return {
         # 전적 검색에서 고른 챔피언(영어 이름)을 화면 이름으로 잇는다
         "champions": {p.key: p.name for p in view.players.values()},
         "compared": {k: (normal or {}).get(k) for k in ("matches", "patches")},
-        "phases": Phases(view, coach, rows, normal).review(),
+        "phases": phases,
         "teams": {
             side: [p.name for p in view.players.values() if p.team == team]
             for side, team in (("blue", BLUE), ("red", RED))

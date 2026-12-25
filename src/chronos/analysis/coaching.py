@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import itertools
 import re
 from collections import Counter
 from collections.abc import Mapping
@@ -34,6 +35,14 @@ LANE_OF = {
 ROAM_UNTIL = 20 * 60_000
 JOIN_SECONDS = 15
 LATE_SECONDS = 25
+THERE_SECONDS = 5  # 이보다 가까웠으면 기록에 없어도 현장에 있었을 수 있다
+ONE_BY_ONE_MS = 4_000
+# 평타에 붙는 강화 스킬 (챔피언, 칸). 날아오는 순간이 없어 맞춰 피하라고 할 수 없다
+ON_HIT = {
+    ("masteryi", 2), ("kogmaw", 1), ("varus", 1), ("kayle", 2), ("vayne", 1), ("teemo", 2),
+}  # fmt: skip
+CAME_MS, CAME_NEAR = 15_000, 3_000
+JOIN_SEEN_MS = 20_000  # 합류는 몇 초가 중요하므로 더 최근 위치만 쓴다
 SEEN_MS = 30_000  # 이보다 오래된 위치로는 거리를 말하지 않는다
 
 
@@ -46,7 +55,8 @@ class Skill:
     roles: tuple[bool, bool, bool] | None = None  # 제압, 이동, 방어
 
     def __str__(self) -> str:
-        return f"{KEYS[self.slot]} {self.name}".strip()
+        # 변신 챔피언은 두 이름이 이어져 있다. 자판 글자가 있으므로 앞 이름만 쓴다
+        return f"{KEYS[self.slot]} {self.name.split(' / ')[0]}".strip()
 
     @property
     def hard_cc(self) -> bool:
@@ -163,6 +173,18 @@ class Coach:
         stat = ((frame or {}).get("participantFrames") or {}).get(str(pid))
         return (frame["timestamp"], stat) if stat and stat.get("position") else None
 
+    def came(self, pid: int, fight) -> bool:
+        """교전 도중이나 직후 기록에서 그 자리에 있었는지. 피해 기록이 없어도 온 것이다."""
+        spot = fight.kills[0]["position"]
+        for f in self.view.frames:
+            if fight.start <= f["timestamp"] <= fight.end + CAME_MS:
+                p = ((f.get("participantFrames") or {}).get(str(pid)) or {}).get(
+                    "position"
+                )
+                if p and hypot(p["x"] - spot["x"], p["y"] - spot["y"]) <= CAME_NEAR:
+                    return True
+        return False
+
     @staticmethod
     def travel(stat: Mapping[str, Any], to: Mapping[str, Any]) -> int:
         """직선거리를 이동 속도로 나눈 초. 실제 길은 더 멀다. 귀환 직후 가속은 뺀다."""
@@ -193,6 +215,7 @@ class Coach:
     def fight(self, r) -> list[dict[str, str]]:
         out = []
         if r.lost:
+            out += self.one_by_one(r)
             out += self.roams(r.fight, r.team)
             out += self.threat(r)
             out += self.unused(r)
@@ -206,6 +229,36 @@ class Coach:
             t["clips"] = t["clips"] or [scene(r.fight.start, r.fight.end)]
         return out[:5]
 
+    def one_by_one(self, r) -> list[dict[str, Any]]:
+        """더 적은 상대에게 간격을 두고 차례로 죽은 교전."""
+        killer, n = (
+            Counter(
+                k.get("killerId")
+                for k in r.lost
+                if k.get("killerId") in self.view.players
+            ).most_common(1)[0]
+            if any(k.get("killerId") for k in r.lost)
+            else (None, 0)
+        )
+        rows = [k for k in r.lost if k.get("killerId") == killer]
+        gaps = [b["timestamp"] - a["timestamp"] for a, b in itertools.pairwise(rows)]
+        if n < 2 or r.joined[0] <= r.joined[1] or min(gaps) < ONE_BY_ONE_MS:
+            return []
+        order = " → ".join(
+            f"{clock(k['timestamp'])} {self.name(k['victimId'])}" for k in rows
+        )
+        enemy = self.name(killer)
+        return [
+            tip(
+                "map",
+                ", ".join(dict.fromkeys(self.name(k["victimId"]) for k in rows)),
+                f"{enemy}에게 차례로 죽음: {order}",
+                f"첫 아군이 죽은 뒤 이어서 싸우지 말고 물러나 모이세요. 그다음 같은 때에 {enemy}에게 "
+                "스킬을 몰아 써야 회복하거나 스킬을 다시 쓸 틈을 주지 않아요.",
+                scene(rows[0]["timestamp"], rows[-1]["timestamp"]),
+            )
+        ]
+
     def threat(self, r) -> list[dict[str, str]]:
         """우리를 가장 많이 녹인 상대 스킬 하나와 대응할 우리 스킬."""
         dealt, total = Counter(), 0
@@ -213,7 +266,11 @@ class Coach:
             hits = k.get("victimDamageReceived") or []
             total += sum(map(amount, hits))
             for (pid, slot), n in slots(hits).items():
-                if pid in r.fight.members[r.enemy] and self.skill(pid, slot).precious:
+                if (
+                    pid in r.fight.members[r.enemy]
+                    and self.skill(pid, slot).precious
+                    and (self.view.players[pid].key, slot) not in ON_HIT
+                ):
                     dealt[pid, slot] += n
         if not dealt:
             return []
@@ -240,11 +297,14 @@ class Coach:
                     f"{josa(self.name(pid), '은', '는')} {josa(str(best), '을', '를')} 아껴 뒀다가 "
                     f"{josa(enemy, '이', '가')} {KEYS[slot]}를 쓸 때 피하거나 버티는 데 쓰세요."
                 )
+        # 멀리서 쏘기만 하는 상대는 들어오는 순간이 없다
+        dives = any(x.dash for x in self.view.players[foe].kit)
         holders = [
             (s.slot == 3, pid, s)
             for pid in sorted(r.fight.members[r.team])
             for s in self.learned(pid, at)
-            if s.hard_cc
+            if dives
+            and s.hard_cc
             and s.precious
             and (pid, s.slot) not in told
             and (
@@ -253,8 +313,10 @@ class Coach:
         ]
         if holders:
             _, pid, s = min(holders, key=lambda h: h[:2])
+            same = steps and {pid} == {p for p, _ in told}
+            subject = "" if same else josa(self.name(pid), "은", "는") + " "
             steps.append(
-                f"{josa(self.name(pid), '은', '는')} {josa(str(s), '을', '를')} 남겨 뒀다가 "
+                f"{subject}{josa(str(s), '은' if same else '을', '는' if same else '를')} 남겨 뒀다가 "
                 f"{josa(enemy, '이', '가')} 싸움에 들어오면 {enemy}에게 쓰세요."
             )
         who = ", ".join(map(self.name, victims))
@@ -329,11 +391,13 @@ class Coach:
     def combo(self, r) -> list[dict[str, str]]:
         """두 명 이상의 스킬이 이어진 처치 하나: 제압 스킬 다음에 피해 스킬."""
         for k in r.won:
+            # 피해 목록에는 몇 초 전 피해도 들어 있다. 먼저 죽은 아군의 스킬은 이어진 것이 아니다
+            gone = self.view.dead(r.team, k["timestamp"])
             hits = Counter(
                 {
                     (pid, slot): n
                     for (pid, slot), n in slots(k.get("victimDamageReceived")).items()
-                    if pid in r.fight.members[r.team]
+                    if pid in r.fight.members[r.team] and pid not in gone
                 }
             )
             lock = [(p, s) for p, s in hits if self.skill(p, s).hard_cc]
@@ -350,15 +414,15 @@ class Coach:
                     do = f"{josa(first, '과', '와')} {josa(second, '을', '를')} 한 명에게 같이 쓰는 조합이 통했어요. 다음 싸움 전에 누구에게 쓸지 핑으로 정해 두세요."
                 else:
                     do = f"{josa(first, '이', '가')} 맞으면 바로 {josa(second, '을', '를')} 이어 쓰세요."
-                return [
-                    tip(
-                        "good",
-                        f"{self.name(pid)}, {self.name(p2)}",
-                        f"{clock(k['timestamp'])} {josa(self.name(k['victimId']), '을', '를')} 끊은 조합: {first} + {second}",
-                        do + " 이번에 실제로 쓴 순서는 기록에 없어요.",
-                        scene(k["timestamp"]),
-                    )
-                ]
+                found = tip(
+                    "good",
+                    f"{self.name(pid)}, {self.name(p2)}",
+                    f"{clock(k['timestamp'])} {josa(self.name(k['victimId']), '을', '를')} 끊은 조합: {first} + {second}",
+                    do + " 이번에 실제로 쓴 순서는 기록에 없어요.",
+                    scene(k["timestamp"]),
+                )
+                # 한 번뿐인 흔한 연계는 보여 주지 않는다 (fights._merge_repeats)
+                return [{**found, "minor": 3 not in (slot, s2)}]
         return []
 
     def join(self, r) -> list[dict[str, str]]:
@@ -371,11 +435,15 @@ class Coach:
                 or p.team != r.team
                 or p.pid in r.fight.members[r.team]
                 or p.pid in r.dead_us
+                or p.role == "UTILITY"
             ):
                 continue
             seen = self.seen(p.pid, start)
-            if seen and start - seen[0] <= SEEN_MS:
-                near.append((self.travel(seen[1], spot), p.pid, seen))
+            if seen and start - seen[0] <= JOIN_SEEN_MS:
+                sec = self.travel(seen[1], spot)
+                if sec <= THERE_SECONDS or self.came(p.pid, r.fight):
+                    return []
+                near.append((sec, p.pid, seen))
         if not near or (r.joined[0] < 2 and min(n[0] for n in near) > 8):
             return []
         sec, pid, (at, stat) = min(near, key=lambda x: x[:2])
@@ -418,8 +486,10 @@ class Coach:
                 (p.pid for p in self.view.players.values() if (p.team, p.role) == (team, role)),
                 None,
             )  # fmt: skip
+            # 치유나 보호막만 쓴 서포터는 현장에 있어도 기록에 남지 않아 불참이라고 말할 수 없다
             if (
                 me is None
+                or role == "UTILITY"
                 or me in fight.members[team]
                 or me in self.view.dead(team, fight.start)
             ):
@@ -428,6 +498,8 @@ class Coach:
             if not mine:
                 continue
             sec = self.travel(mine[1], spot)
+            if sec <= THERE_SECONDS or self.came(me, fight):
+                continue
             enemy = self.name(foe)
             when = (
                 f"{josa(enemy, '이', '가')} {clock(at)} {lane}에 있다가 "

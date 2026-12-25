@@ -1,5 +1,6 @@
 """라인전, 정글 동선, 오브젝트 준비를 합성 타임라인으로 확인한다."""
 
+from chronos.analysis.coaching import read_skills
 from chronos.analysis.fights import review_match
 
 ROLES = ("TOP", "JUNGLE", "MIDDLE", "BOTTOM", "UTILITY")
@@ -117,7 +118,7 @@ def test_support_is_not_told_to_last_hit():
     bot = {"position": {"x": 13500, "y": 3000}}
     lanes = run([kill(300_000, 10, 5) | bot])["phases"]["blue"]["lanes"]
     assert lanes[3]["title"].startswith("서포터")
-    assert "막타" not in text(lanes[3]) and "원딜이" in text(lanes[3])
+    assert "막타" not in text(lanes[3]) and "원딜" in text(lanes[3])
     ganked = run([kill(300_000, 10, 5, [7]) | bot])["phases"]["blue"]["lanes"][3]
     assert "막타" not in text(ganked) and "C7가 안 보이면" in text(ganked)
 
@@ -132,5 +133,72 @@ def test_level_gap_and_early_dragon():
 
 def test_elder_comes_after_the_fourth_dragon():
     four = [DRAGON | {"timestamp": 300_000 + i * 200_000} for i in range(4)]
-    last = run(four)["phases"]["red"]["objectives"][-1]
+    last = run(four, minutes=22)["phases"]["red"]["objectives"][-1]
     assert "장로 드래곤은 21:00" in text(last)
+
+
+def test_a_player_who_may_have_been_there_is_not_called_absent():
+    """피해를 주지 않은 사람은 현장에 있어도 기록에 없다. 실제 영상에서 확인한 오류다."""
+    beside = {"x": 1900, "y": 11500}
+    fight = run([kill(310_000, 8, 1)], spots={3: beside, 8: MID})["fights"][0]["blue"]
+    assert "C3" not in [a["who"] for a in fight["advice"]]
+    bottom = {"x": 12000, "y": 1500}
+    healer = run([kill(310_000, 10, 1)], spots={5: MID, 10: bottom})
+    assert "C5" not in [a["who"] for a in healer["fights"][0]["blue"]["advice"]]
+
+
+def test_soul_point_is_announced_once():
+    three = [DRAGON | {"timestamp": 300_000 + i * 300_000} for i in range(3)]
+    rows = run(three, minutes=22)["phases"]["blue"]["objectives"]
+    assert "상대가 드래곤 3마리" in text(rows[2]) and "영혼" in text(rows[2])
+    assert "영혼" not in text(rows[0]) + text(rows[1])
+
+
+def test_arriving_during_the_fight_is_not_absence():
+    far = {"x": 5000, "y": 9500}
+    frames = run([kill(310_000, 8, 1)], spots={3: far, 8: MID})
+    assert "C3" in str(frames["fights"][0]["blue"])
+    late = kill(355_000, 8, 1)  # 5초 뒤 기록에서 C3 가 현장에 있다
+    moved = run_moving([late], 3, far, TOP, 6)
+    assert "C3" not in str(moved["fights"][0]["blue"])
+
+
+def run_moving(events, pid, before, after, minute):
+    """minute 부터 pid 의 위치만 바꾼 타임라인."""
+    rows = []
+    for m in range(16):
+        spots = {8: MID, pid: after if m >= minute else before}
+        rows.append(
+            {
+                "timestamp": m * 60_000,
+                "participantFrames": {
+                    str(i): {"position": spots.get(i, RIVER), "totalGold": 0}
+                    for i in range(1, 11)
+                },
+                "events": [e for e in events if e["timestamp"] // 60_000 == m],
+            }
+        )
+    return review_match(MATCH, {"info": {"frames": rows}})
+
+
+def test_support_advice_depends_on_place_and_kit():
+    def lane(position, kits=None):
+        frames = [{"timestamp": m * 60_000, "participantFrames": {
+            str(i): {"position": RIVER, "totalGold": 0} for i in range(1, 11)},
+            "events": [kill(310_000, 9, 5) | {"position": position}] if m == 5 else []}
+            for m in range(16)]  # fmt: skip
+        data = review_match(MATCH, {"info": {"frames": frames}}, None, kits)
+        return text(data["phases"]["blue"]["lanes"][-1])
+
+    bottom = {"x": 12_800, "y": 2000}
+    lock = {"name": "묶기", "cooldown": [10], "description": "적을 속박합니다."}
+    assert "바텀을 떠나 탑 라인에서" in lane(TOP)
+    assert "원딜보다 앞에 서지" in lane(bottom)
+    assert "먼저 들어갈 때는" in lane(bottom, {"C5": read_skills([lock])})
+
+
+def test_no_next_objective_after_the_game_is_over():
+    late = DRAGON | {"timestamp": 900_000}
+    row = run([late], minutes=17)["phases"]["red"]["objectives"][0]
+    assert row["advice"] == []
+    assert "다음 드래곤은 20:00" in str(run([late], minutes=22)["phases"]["red"])

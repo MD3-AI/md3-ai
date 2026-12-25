@@ -25,6 +25,7 @@ def client(monkeypatch):
 
     monkeypatch.setattr(match_review, "fetch", fetch)
     monkeypatch.setattr(match_review, "champion_data", lambda v: {"a": ("아리", ())})
+    monkeypatch.setattr(match_review, "item_data", lambda v: {})
     app = TestClient(create_app(), base_url="http://127.0.0.1")
     app.calls, app.info = calls, info
     yield app

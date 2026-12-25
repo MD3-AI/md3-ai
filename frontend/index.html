@@ -501,7 +501,7 @@ function selectFilm(file,url=null){
  sourceURL=url||URL.createObjectURL(file);film.src=sourceURL
 }
 film.onerror=()=>{if(sourceURL){clearFilm();tell('이 브라우저에서 읽을 수 없습니다. H.264 MP4 또는 WebM을 사용하세요.')}};
-const GRADE={good:'좋음',bad:'나쁨',even:'비슷함'},ADVICE={good:'잘한 플레이',skill:'스킬 사용',check:'영상으로 확인',map:'미아핑·합류',lane:'라인 관리',jungle:'정글 동선',gain:'다음 기회',compare:'상위 티어와 비교'};
+const GRADE={good:'좋음',bad:'나쁨',even:'비슷함'},ADVICE={good:'잘한 플레이',skill:'스킬 사용',check:'영상으로 확인',map:'미아핑·합류',lane:'라인 관리',jungle:'정글 동선',gain:'다음 기회',compare:'상위 티어와 비교',item:'골드·아이템'};
 // 경기 시각 구간 [시작, 끝]을 담은 영상 구간을 찾는다. 절반 넘게 담겨 있어야 볼 수 있다고 본다
 function findScene([from,to],footage=[]){
  for(const f of footage){
@@ -511,10 +511,15 @@ function findScene([from,to],footage=[]){
  return null
 }
 let closeScene=()=>{};
+// 같은 때 다른 곳에서도 싸웠으면 영상이 어느 쪽을 비추는지 알 수 없다
+function elsewhere(s){
+ const from=s.at,to=s.at+(s.to-s.from)*1000;
+ return new Set((shown?.fights||[]).filter(f=>f.start_ms<=to&&f.end_ms>=from).map(f=>f.place)).size>1
+}
 function playBeside(box,button,s){
  const again=button.getAttribute('aria-pressed')==='true';closeScene();if(again)return;
  film.pause();movie.pause();
- const video=el('video'),side=el('div','','scene'),note=el('p',s.name+' · '+clock(s.at/1000)+'부터 '+Math.round(s.to-s.from)+'초 반복'+(s.verified?'':' · 시각은 추정'),'note');
+ const video=el('video'),side=el('div','','scene'),note=el('p',s.name+' · '+clock(s.at/1000)+'부터 '+Math.round(s.to-s.from)+'초 반복'+(s.verified?'':' · 시각은 추정')+(elsewhere(s)?' · 같은 때 다른 곳에서도 싸움이 있어 화면이 다른 쪽을 비출 수 있습니다.':''),'note');
  video.controls=video.muted=video.playsInline=true;video.preload='auto';
  video.onloadedmetadata=()=>{
   if(s.from>=video.duration-1){note.textContent='녹화가 이 장면 전에 끝났습니다.';return}
@@ -536,7 +541,7 @@ function playBeside(box,button,s){
 function reviewCard(v,time='',footage=[]){
  const card=el('article','','fight '+v.grade);
  if(time)card.append(el('time',time));
- card.append(el('h3',GRADE[v.grade]+' · '+v.title));
+ card.append(el('h3',(GRADE[v.grade]?GRADE[v.grade]+' · ':'')+v.title));
  for(const t of v.why)card.append(el('p',t));
  for(const a of v.advice){
   const box=el('div','','do'),text=el('div');text.append(el('b',a.who+' · '+ADVICE[a.kind]),el('p','기록 · '+a.when,'note'),el('p',a.do));
@@ -562,7 +567,7 @@ function showFights(data,view={}){
  const {side='blue',tab='fights',who='',all=false,filmed=false}=view,box=$('fights'),go=change=>showFights(data,{side,tab,who,all,filmed,...change});
  closeScene();data.view={side,tab,who,all,filmed};
  const footage=data.footage||[],seen=a=>(a.clips||[]).some(c=>findScene(c,footage));
- const phase=data.phases[side],groups={lanes:phase.lanes,jungle:phase.jungle?[phase.jungle]:[],objectives:phase.objectives};
+ const phase=data.phases[side],groups={lanes:phase.lanes,jungle:phase.jungle?[phase.jungle]:[],objectives:phase.objectives,economy:phase.economy||[]};
  // 한 챔피언을 고르면 그 챔피언과 팀 전체에 해당하는 조언만 남긴다
  // 영상으로 확인하라는 항목은 볼 영상이 있을 때만 보여 준다
  const mine=v=>({...v,advice:v.advice.filter(a=>(!who||!data.teams[side].some(n=>a.who.split(', ').includes(n))||a.who.split(', ').includes(who))&&(a.kind==='check'||filmed?seen(a):true))});
@@ -570,12 +575,12 @@ function showFights(data,view={}){
  box.replaceChildren(
   pickBar([['blue','블루 팀'],['red','레드 팀']],side,key=>go({side:key,who:''})),
   pickBar([['','팀 전체'],...data.teams[side].map(n=>[n,n])],who,key=>go({who:key})),
-  pickBar([['fights','교전'],['lanes','라인전'],['jungle','정글 동선'],['objectives','오브젝트']],tab,key=>go({tab:key})));
+  pickBar([['fights','교전'],['lanes','라인전'],['jungle','정글 동선'],['objectives','오브젝트'],['economy','골드·아이템']],tab,key=>go({tab:key})));
  if(footage.length)box.append(pickBar([['','모든 피드백'],['1','영상 있는 피드백만']],filmed?'1':'',key=>go({filmed:!!key})),el('p','장면은 이 PC에 저장된 영상에서 재생합니다. 하이라이트는 화면이 다른 곳을 비출 수 있습니다.','note'));
  if(tab!=='fights'){
   const cards=groups[tab].map(mine).filter(v=>filmed?v.advice.length:!who||v.advice.length||v.title.includes(who));
   box.append(...cards.map(v=>reviewCard(v,'',footage)));
-  if(!cards.length)box.append(el('p',filmed?'이 항목에 맞는 영상이 없습니다.':'고른 챔피언에게 해당하는 기록이 없습니다.'));
+  if(!cards.length)box.append(el('p',filmed?'이 항목에 맞는 영상이 없습니다.':tab==='economy'?'골드·아이템에서 짚을 점을 찾지 못했습니다.':'고른 챔피언에게 해당하는 기록이 없습니다.'));
   box.append(note);return
  }
  const useful=data.fights.map(f=>({...f,[side]:mine(f[side])})).filter(f=>f[side].advice.length),top=[...useful].sort((a,b)=>b.weight-a.weight).slice(0,8);

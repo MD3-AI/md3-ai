@@ -22,6 +22,12 @@ from chronos.analysis.fights import (
 )
 
 LANE_END = 14  # 분
+# 제압 스킬이 있어도 먼저 들어가지 않고 뒤에서 돕는 서포터
+ENCHANTERS = {
+    "janna", "karma", "lulu", "milio", "nami", "renata", "seraphine", "sona", "soraka",
+    "yuumi", "zilean",
+}  # fmt: skip
+FAR_SECONDS = 20  # 오브젝트까지 이보다 가까웠으면 늦었다고 말하지 않는다
 LANE_GAP = 500  # 골드
 ROLES = {"TOP": "탑", "MIDDLE": "미드", "BOTTOM": "원딜", "UTILITY": "서포터"}
 PITS = {"드래곤": (9_866, 4_414), "바론": (5_007, 10_471)}
@@ -174,6 +180,23 @@ class Phases:
                 "상대 쪽으로 갈 때 강가 입구에 두고, 원딜 옆으로 돌아와 있으세요.",
                 scene(at),
             )
+        if support and place not in (lane, "아래쪽 정글·강"):
+            when = f"{clock(at)} 바텀을 떠나 {place}에서 죽음"
+            do = (
+                "바텀 웨이브가 상대 포탑에 들어간 뒤에 떠나고, 도착할 때 같이 싸울 아군이 있는지 먼저 확인하세요. "
+                "둘 중 하나라도 아니면 원딜 옆에 있는 편이 나아요."
+            )
+            return 0, tip("lane", name, when, do, scene(at))
+        if support and (
+            view.players[me].key in ENCHANTERS
+            or not any(s.hard_cc for s in view.players[me].kit[:3])
+        ):
+            when = f"{clock(at)} {place}에서 죽음"
+            do = (
+                "원딜보다 앞에 서지 마세요. 상대가 들어오는 스킬을 쓴 뒤에 치유나 보호막을 쓰면 "
+                "먼저 물리지 않고 같은 효과를 낼 수 있어요."
+            )
+            return 0, tip("lane", name, when, do, scene(at))
         if support:
             when = f"{clock(at)} {place}에서 죽음"
             do = (
@@ -181,7 +204,7 @@ class Phases:
                 "이어서 붙지 말고 미니언 뒤로 물러나 다음 쿨을 기다리세요."
             )
             return 0, tip("lane", name, when, do, scene(at))
-        if jungler in view.involved(kill):
+        if jungler in view.involved(kill) and place == lane:
             seen = self.coach.seen(jungler, at)
             hunter = josa(view.players[jungler].name, "이", "가")
             if seen and place_of(seen[1]["position"]) != place:
@@ -276,6 +299,14 @@ class Phases:
                     "1분이면 캠프 두 개를 먹을 시간이에요.",
                 )
             )
+        merged: dict[str, dict[str, Any]] = {}
+        for t in advice:
+            if t["do"] in merged:
+                merged[t["do"]]["when"] += " / " + t["when"]
+                merged[t["do"]]["clips"] += t["clips"]
+            else:
+                merged[t["do"]] = t
+        advice = list(merged.values())
         advice += compare(self.normal, view, self.coach, me, self.where)
         why = [
             f"{end}분 {enemy}보다 골드 {gold:+,}, CS {cs:+d}",
@@ -358,12 +389,14 @@ class Phases:
             before, again = o.at_ms - 30_000, o.at_ms + wait
             x, y = PITS[o.name]
             mine, down = o.team == team, view.dead(team, before)
+            # 준비할 시각 전에 끝난 경기에서는 다음 오브젝트를 말하지 않는다
+            comes = again - 90_000 <= max(self.by_minute, default=0) * 60_000
             next_up = f"다음 {josa(coming, '은', '는')} {clock(again)} 이후"
             advice = []
             if not mine:
                 advice += self._late(team, down, before, {"x": x, "y": y}, o)
             wards = [self._wards(t, o.at_ms) for t in (team, other(team))]
-            if not mine and wards[0] < wards[1]:
+            if comes and not mine and wards[0] < wards[1]:
                 advice.append(
                     tip(
                         "map",
@@ -374,18 +407,34 @@ class Phases:
                         scene(o.at_ms),
                     )
                 )
-            if not advice:
+            soul = [t for t in (team, other(team)) if taken[t] == 3]
+            if (
+                comes
+                and o.name == "드래곤"
+                and taken[o.team] == 3
+                and coming == "드래곤"
+            ):
+                who = "양 팀 모두" if len(soul) == 2 else "우리가" if mine else "상대가"
+                advice.insert(
+                    0,
+                    tip(
+                        "gain",
+                        "팀 전체",
+                        f"{who} 드래곤 3마리, {next_up}",
+                        f"다음 드래곤을 먹으면 영혼을 얻는 싸움이에요. {clock(again - 90_000)}에 라인을 밀고 귀환해 "
+                        f"골드를 다 쓰고, {clock(again - 45_000)}까지 다섯 명이 모이세요.",
+                    ),
+                )
+            elif (
+                comes and not advice and (not rows or coming != o.name)
+            ):  # 매번 되풀이하지 않는다
                 advice.append(
                     tip(
                         "gain",
                         "팀 전체",
                         next_up,
-                        f"{clock(again - 90_000)}에 미드와 가까운 라인 웨이브를 밀고 귀환, {clock(again - 45_000)}까지 도착하세요."
-                        + (
-                            " 밀지 않고 모이면 싸우는 동안 웨이브가 우리 포탑을 때려요."
-                            if not rows
-                            else ""
-                        ),
+                        f"{clock(again - 90_000)}에 미드와 가까운 라인 웨이브를 밀고 귀환, {clock(again - 45_000)}까지 도착하세요. "
+                        "밀지 않고 모이면 싸우는 동안 웨이브가 우리 포탑을 때려요.",
                     )
                 )
             rows.append(
@@ -421,7 +470,7 @@ class Phases:
                 and before - seen[0] <= 30_000
             ):
                 sec = self.coach.travel(seen[1], pit)
-                if seen[0] + sec * 1000 > before:
+                if sec >= FAR_SECONDS and seen[0] + sec * 1000 > before:
                     far.append((sec, p, seen))
         if not far:
             return []

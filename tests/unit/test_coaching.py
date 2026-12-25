@@ -114,8 +114,12 @@ def test_combo_names_an_order_only_when_the_second_skill_follows_a_lock():
     both = kill(60_000, 2, 6, [hit(2, 3), hit(1, 0, 50)], helpers=[1])
     text = str(advice(both))
     assert "C1 Q 속박와 C2 R 폭발" not in text and "한 명에게 같이" in text
-    follow = kill(60_000, 2, 6, [hit(2, 1), hit(1, 0, 50)], helpers=[1])
-    text = str(advice(follow))
+    follow = [
+        kill(t, 2, 6, [hit(2, 1), hit(1, 0, 50)], helpers=[1])
+        for t in (60_000, 160_000)
+    ]
+    assert "조합" not in str(advice(follow[0]))  # 한 번뿐인 흔한 연계
+    text = str(advice(*follow))
     assert "C1 Q 속박이 맞으면 바로 C2 W 도약을 이어" in text
     assert "순서는 기록에 없어요" in text
     alone = kill(60_000, 1, 6, [hit(1, 0), hit(1, 3)])
@@ -125,3 +129,45 @@ def test_combo_names_an_order_only_when_the_second_skill_follows_a_lock():
 def test_short_cooldown_skills_are_not_called_precious():
     fast = read_skills([{**BIND, "cooldown": [4]}, LEAP, PLAIN, BLAST])
     assert [s.precious for s in fast] == [False, True, False, True]
+
+
+def test_skill_of_an_already_dead_ally_is_not_a_combo():
+    """피해 목록은 몇 초 전 피해도 담으므로 먼저 죽은 아군의 스킬이 섞인다."""
+    lost = kill(55_000, 6, 1, [hit(6, 0)])
+    won = kill(60_000, 2, 6, [hit(2, 3), hit(1, 0, 50)], helpers=[1])
+    assert "조합" in str(advice(won))
+    assert "조합" not in str(advice(lost, won))
+
+
+def test_dying_one_by_one_to_fewer_enemies():
+    fights = [
+        kill(t, 6, v, [hit(6, 0)]) for t, v in ((60_000, 1), (68_000, 2), (73_000, 3))
+    ]
+    text = str(advice(*fights))
+    assert "차례로 죽음: 1:00 C1 → 1:08 C2 → 1:13 C3" in text
+    together = [kill(60_000 + i * 500, 6, i + 1, [hit(6, 0)]) for i in range(3)]
+    assert "차례로 죽음" not in str(advice(*together))
+
+
+def test_repeated_advice_is_shown_once_with_every_scene():
+    died = [kill(t, 6, 1, [hit(6, 0)], [hit(6, 3)]) for t in (60_000, 160_000)]
+    rows = advice(*died, normal=often("Q", 80))
+    tips = [t for row in rows for t in row if t["kind"] == "check"]
+    assert len(tips) == 1 and len(tips[0]["clips"]) == 2
+    assert "2번 나옴" in tips[0]["when"]
+
+
+def test_on_hit_skill_is_not_something_to_dodge(monkeypatch):
+    died = kill(60_000, 6, 1, [hit(6, 0)])
+    assert "Q를 쓸 때" in str(advice(died))
+    monkeypatch.setattr("chronos.analysis.coaching.ON_HIT", {("c6", 0)})
+    assert "Q를 쓸 때" not in str(advice(died))
+
+
+def test_long_range_enemy_never_comes_in(monkeypatch):
+    """돌진이 없는 상대에게 "들어오면 쓰세요"라고 하지 않는다."""
+    first = kill(60_000, 6, 1, [hit(6, 3)], [hit(6, 0)], [7])
+    assert "싸움에 들어오면" in str(advice(first))
+    still = {**LEAP, "description": "피해를 입힙니다."}
+    monkeypatch.setitem(globals(), "KIT", read_skills([BIND, still, PLAIN, BLAST]))
+    assert "싸움에 들어오면" not in str(advice(first))

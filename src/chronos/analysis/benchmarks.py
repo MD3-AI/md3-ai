@@ -161,8 +161,8 @@ def compare(data, view, coach, pid: int, where) -> list[dict[str, str]]:
                 "compare",
                 player.name,
                 f"{end}분 CS {mine[late]}, 상위 티어 {name} 평균 {mean:.0f} ({n}명)",
-                f"처치에 관여하지 않은 시간 중 가장 많이 비운 구간은 {spots}예요. 그때 "
-                f"{'캠프' if player.role == 'JUNGLE' else '웨이브'}를 먼저 먹고 움직였는지 확인하세요."
+                f"싸움이 없었는데도 CS가 적었던 때: {spots}. 이때 "
+                f"{'캠프' if player.role == 'JUNGLE' else '웨이브'}를 두고 움직였다면, 먼저 먹고 가는 습관부터 들이세요."
                 if worst
                 else "크게 비운 한 구간보다 매분 조금씩 놓친 차이예요. 견제보다 막타를 먼저 챙기고, 움직이기 전에 웨이브나 캠프를 먼저 정리하세요.",
             )

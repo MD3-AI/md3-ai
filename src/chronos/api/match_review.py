@@ -11,6 +11,7 @@ from fastapi import APIRouter, Depends, HTTPException
 
 from chronos.analysis.benchmarks import load
 from chronos.analysis.coaching import Skill, read_skills
+from chronos.analysis.economy import read_items
 from chronos.analysis.fights import review_match
 from chronos.api.history import fetch, riot_client
 from chronos.api.video import find_video, highlights, local_only
@@ -43,6 +44,22 @@ def champions(match) -> tuple[dict[str, str], dict[str, tuple[Skill, ...]]]:
     return {n: v[0] for n, v in found.items()}, {n: v[1] for n, v in found.items()}
 
 
+@lru_cache(maxsize=2)
+def item_data(version: str) -> dict:
+    url = f"https://ddragon.leagueoflegends.com/cdn/{version}/data/ko_KR/item.json"
+    response = httpx2.get(url, timeout=15)
+    response.raise_for_status()
+    return read_items(response.json()["data"])
+
+
+def items(match) -> dict:
+    patch = re.match(r"(\d+\.\d+)\.", str(match["info"].get("gameVersion")))
+    try:
+        return item_data(patch[1] + ".1") if patch else {}
+    except (httpx2.HTTPError, ValueError, KeyError, TypeError):
+        return {}  # 못 받으면 아이템 이름이 필요한 조언만 빠진다
+
+
 def normal():
     """상위 티어 평균. 파일이 없으면 비교 없이 분석한다."""
     local = dotenv_values(ROOT / ".env").get("CHRONOS_BENCHMARKS")
@@ -61,7 +78,7 @@ def load_review(mid: str) -> dict:
             raise HTTPException(422, "소환사의 협곡 5:5 경기만 분석할 수 있습니다.")
         return {
             "match_id": mid,
-            **review_match(match, timeline, *champions(match), normal()),
+            **review_match(match, timeline, *champions(match), normal(), items(match)),
         }
     except (KeyError, TypeError, AttributeError, ValueError) as exc:
         raise HTTPException(502, "Riot 응답에 필요한 경기 정보가 없습니다.") from exc

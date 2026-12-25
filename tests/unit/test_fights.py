@@ -100,3 +100,16 @@ def test_no_player_names():
         and josa("오로라", "이", "가") == "오로라가"
         and josa("초토화 로켓!", "을", "를") == "초토화 로켓!을"
     )
+
+
+def test_chase_by_the_same_player_is_one_fight():
+    near = {"position": {"x": 11_000, "y": 10_000}}  # 약 5,000 떨어진 곳
+    assert len(review(kill(1000, 1, 6), kill(9000, 1, 7, **near))) == 1
+    assert len(review(kill(1000, 1, 6), kill(9000, 2, 7, **near))) == 2
+
+
+def test_allies_dying_elsewhere_cancel_the_missed_window():
+    ups = [{"type": "LEVEL_UP", "timestamp": 0, "participantId": i, "level": 11} for i in (6, 7)]  # fmt: skip
+    won = [kill(1000, 1, 6, [2, 3]), kill(2000, 1, 7, [2, 3])]
+    lost = kill(9000, 8, 5, position={"x": 1000, "y": 14_000})
+    assert "더 쫓지 말고" not in whens(review(*ups, *won, lost)[0]["blue"])
