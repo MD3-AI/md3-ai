@@ -188,6 +188,26 @@ def test_replay_color_means_team():
     assert (len(red.ours), len(red.theirs)) == (2, 1)
 
 
+def test_top_of_screen_is_skipped_only_in_replay():
+    class Found:
+        name = "found"
+
+        def detect(self, image):
+            return [
+                ScreenBar("enemy", 0.9, (200.0, y, 344.0, y + 22))
+                for y in (13.0, 300.0)
+            ]
+
+    image = np.zeros((1080, 1920, 3), np.uint8)
+    for mode, seen in (
+        (CaptureMode.POV_RECORDING, 2),
+        (TEAM, 1),
+        (CaptureMode.OBSERVER_REPLAY, 1),
+        (CaptureMode.UNKNOWN, 1),
+    ):
+        assert len(snapshot(0, image, Found(), mode, "blue").theirs) == seen
+
+
 def test_onnx_output_maps_to_screen():
     class Net:
         def setInput(self, blob):
@@ -197,13 +217,23 @@ def test_onnx_output_maps_to_screen():
             rows = [
                 [640, 368, 96, 14, 0, 0.9, 0],
                 [641, 368, 96, 14, 0, 0, 0.6],  # 같은 체력바
-                [300, 20, 96, 14, 0, 0, 0.9],  # 위쪽 점수판
+                [
+                    300,
+                    20,
+                    96,
+                    14,
+                    0,
+                    0,
+                    0.9,
+                ],  # 화면 맨 위 (거르는 일은 snapshot 이 한다)
                 [100, 368, 96, 14, 0, 0, 0.4],  # 기준(0.5)보다 낮은 점수
             ]
             return np.array(rows, np.float32).T[None]
 
-    (bar,) = OnnxScreenBarDetector(None, net=Net()).detect(
+    bars = OnnxScreenBarDetector(None, net=Net()).detect(
         np.zeros((1080, 1920, 3), np.uint8)
     )
+    assert sorted(b.side for b in bars) == ["ally", "enemy"]
+    (bar,) = (b for b in bars if b.side == "ally")
     assert bar.side == "ally"
     assert bar.box == pytest.approx((888, 529.5, 1032, 550.5), abs=1)

@@ -17,7 +17,6 @@ from chronos.vision.hp_bar_shapes import Box
 from chronos.vision.yolo_health_bars import SIDES, ScreenBar, one_self
 
 INPUT_W, INPUT_H = 1280, 736
-TOP_UI = 0.06  # 위쪽 점수판의 빨간 숫자를 체력바로 잡는 일이 있어 뺀다
 # 틀 박스(144×22) 안에서 체력 줄이 차지하는 자리
 FILL_X = (34 / 144, 138 / 144)
 FILL_Y = (6 / 22, 13 / 22)
@@ -64,8 +63,7 @@ class OnnxScreenBarDetector:
                 min(float(w), (x + bw - left) / k),
                 min(float(h), (y + bh - top) / k),
             )
-            if (box[1] + box[3]) / 2 >= TOP_UI * h:
-                bars.append(ScreenBar(SIDES[int(sides[i])], float(scores[i]), box))
+            bars.append(ScreenBar(SIDES[int(sides[i])], float(scores[i]), box))
         return one_self(bars)
 
 

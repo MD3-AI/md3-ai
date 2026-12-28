@@ -29,6 +29,9 @@ from chronos.vision.yolo_health_bars import ScreenBarDetector
 NEAR_MS = 2_000  # 판단 직전으로 보는 구간
 MIN_FRAMES = 3
 HP_GAP = 0.2  # 평균 체력이 이만큼 달라야 차이로 본다
+# 리플레이는 화면 맨 위 점수판의 빨간 숫자를 체력바로 잡는 일이 있어 이 높이까지 뺀다.
+# 본인 시점은 맨 위에도 진짜 체력바가 있어 빼지 않는다.
+REPLAY_TOP_UI = 0.06
 VISIBILITY = {
     CaptureMode.POV_RECORDING: Visibility.PLAYER_VISIBLE,
     CaptureMode.TEAM_FOG_REPLAY: Visibility.TEAM_VISIBLE,
@@ -78,6 +81,8 @@ def snapshot(
     live = capture_mode is CaptureMode.POV_RECORDING
     for bar in detector.detect(image):
         x0, y0, x1, y1 = bar.box
+        if not live and (y0 + y1) / 2 < REPLAY_TOP_UI * image.shape[0]:
+            continue
         unit = Unit(
             (x0 + x1) / 2,
             (y0 + y1) / 2,
