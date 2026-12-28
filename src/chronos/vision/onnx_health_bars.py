@@ -24,7 +24,7 @@ FILL_Y = (6 / 22, 13 / 22)
 
 
 class OnnxScreenBarDetector:
-    def __init__(self, weights: Path, *, min_confidence: float = 0.35, net: Any = None):
+    def __init__(self, weights: Path, *, min_confidence: float = 0.5, net: Any = None):
         if net is None:
             data = weights.read_bytes()  # 한글 경로에서도 열리도록 직접 읽는다
             net = cv2.dnn.readNetFromONNX(np.frombuffer(data, np.uint8))
