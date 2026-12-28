@@ -1,5 +1,6 @@
 """VS Code에서 ▶ 실행하면 chronos312 환경을 준비한다."""
 
+import argparse
 import json
 import os
 import shutil
@@ -22,6 +23,37 @@ PACKAGES = [
     "pytest==9.2.0",
 ]
 ROOT = Path(__file__).resolve().parent
+
+
+MODEL = "qwen3:8b"
+
+
+def setup_model():
+    """로컬 Ollama에 모델이 없을 때만 내려받는다."""
+    binary = shutil.which("ollama")
+    if not binary:
+        print("Ollama 설치 후 실행하세요: https://ollama.com/download")
+        return False
+    env = dict(os.environ, OLLAMA_HOST="127.0.0.1:11434")
+    try:
+
+        def installed():
+            listing = subprocess.check_output(
+                [binary, "list"], env=env, timeout=20, encoding="utf8", errors="replace"
+            )
+            return any(line.split()[:1] == [MODEL] for line in listing.splitlines())
+
+        if installed():
+            print(f"{MODEL} 설치 확인 완료. 다운로드를 건너뜁니다.")
+            return True
+        print(f"{MODEL} 다운로드 시작 (약 5.2 GB)", flush=True)
+        subprocess.check_call([binary, "pull", MODEL], env=env)
+        if installed():
+            print(f"{MODEL} 설치 완료")
+            return True
+    except (OSError, subprocess.SubprocessError):
+        print("로컬 Ollama 실행 상태, 인터넷 연결과 디스크 여유 공간을 확인하세요.")
+    return False
 
 
 def main():
@@ -99,7 +131,25 @@ def install():
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] == ["--install"]:
+    parser = argparse.ArgumentParser(description=__doc__)
+    options = parser.add_mutually_exclusive_group()
+    options.add_argument("--install", action="store_true", help=argparse.SUPPRESS)
+    options.add_argument(
+        "--model-only", action="store_true", help="로컬 코칭 모델만 설치"
+    )
+    options.add_argument("--skip-model", action="store_true", help="모델 다운로드 생략")
+    args = parser.parse_args()
+    if args.install:
         install()
+    elif args.model_only:
+        sys.exit(0 if setup_model() else 1)
     else:
         main()
+        if (
+            not args.skip_model
+            and (ROOT / "src/chronos").is_dir()
+            and not setup_model()
+        ):
+            print(
+                "기본 환경은 설치됐습니다. 모델 재시도: python setup_env.py --model-only"
+            )

@@ -5,7 +5,7 @@
 기본 규칙은 별도 언어 모델 없이 작동한다. 선택 과제를 쓰려면 해당 PC에 Ollama와 Qwen3 8B를 설치한다. 모델 파일은 실행 파일과 별도다. 이 프로젝트의 Windows 개발 환경에서 받은 파일 크기는 약 5.2 GB다. 모델을 최초로 받을 때 인터넷과 충분한 디스크 공간이 필요하다.
 
 ```powershell
-ollama pull qwen3:8b
+python setup_env.py --model-only
 ollama list
 python replay_desktop.py
 ```

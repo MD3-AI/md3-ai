@@ -119,11 +119,16 @@ python -m PyInstaller --onefile --paths src --specpath build --add-data "$PWD\fr
 
 ### VS Code에서 한 번에 설치하기
 
-1. Conda와 Python 3가 설치된 PC에서 인터넷에 연결하고 [setup_env.py](setup_env.py)를 연다.
+1. 로컬 AI 코칭을 쓰려면 [Ollama](https://ollama.com/download)를 먼저 설치하고 실행한다. Conda와 Python 3가 설치된 PC에서 인터넷에 연결하고 [setup_env.py](setup_env.py)를 연다.
 2. VS Code Python 확장의 **▶ Run Python File**을 누른다.
 3. 터미널에 `SUCCESS`가 표시되면 `Python: Select Interpreter`에서 `chronos312`를 선택한다.
 
 파일 하나만 복사해도 환경 생성과 패키지 설치, 의존성 검사가 가능하다. 저장소 루트에서 실행하면 프로젝트도 설치하고 테스트를 실행한다. 기존 환경은 Python 버전이 일치할 때만 재사용하며 패키지를 지정 버전으로 맞춘다.
+
+저장소에서 실행하면 환경 설치 후 로컬 Ollama에서 `qwen3:8b`를 확인한다. 없는 경우에만 약 5.2 GB를 내려받는다. 이 모델은 텍스트 기반 연습 과제 선택에 사용한다. 모델 가중치는 Git 저장소에 포함하지 않는다. Ollama가 없거나 다운로드가 실패해도 기본 환경과 규칙 기반 복기는 사용할 수 있다.
+
+- 기존 환경에서 모델만 설치하거나 다시 확인하려면 `python setup_env.py --model-only`를 실행한다.
+- 모델 없이 환경만 설치하려면 `python setup_env.py --skip-model`을 실행한다.
 
 ### 다른 PC에서 실행할 때
 
