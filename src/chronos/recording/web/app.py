@@ -10,6 +10,8 @@
 from __future__ import annotations
 
 import secrets
+import threading
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -33,7 +35,11 @@ class FogAnswer(BaseModel):
     confirmed: bool
 
 
-def create_app(service: RecorderService, token: str | None = None) -> FastAPI:
+def create_app(
+    service: RecorderService,
+    token: str | None = None,
+    on_exit: Callable[[], None] | None = None,
+) -> FastAPI:
     token = token or secrets.token_urlsafe(18)
     app = FastAPI(
         title="Chronos 녹화 관제", docs_url=None, redoc_url=None, openapi_url=None
@@ -133,6 +139,15 @@ def create_app(service: RecorderService, token: str | None = None) -> FastAPI:
     @app.post("/api/folder/open", dependencies=api)
     def open_root() -> dict[str, Any]:
         return {"result": service.open_folder()}
+
+    @app.post("/api/app/shutdown", dependencies=api)
+    def app_shutdown() -> dict[str, Any]:
+        """관제 종료 버튼. 응답을 보낸 뒤 서버를 끈다 (녹화 중이면 먼저 저장)."""
+        if on_exit is None:
+            raise RuntimeError("이 실행 방식에서는 화면에서 끌 수 없습니다")
+        result = service.prepare_exit()
+        threading.Timer(0.5, on_exit).start()
+        return result
 
     @app.get("/api/replay/games", dependencies=api)
     def replay_games(n: int = 10) -> list[dict[str, Any]]:

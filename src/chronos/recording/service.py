@@ -274,6 +274,20 @@ class RecorderService:
         except Exception as e:  # noqa: BLE001 — 감시는 멈추지 않고 로그만 남긴다
             self.log(f"감시 오류: {type(e).__name__}: {e}", "error")
 
+    def prepare_exit(self) -> dict[str, Any]:
+        """관제 종료 버튼: 녹화 중이면 정상 종료(저장)하고, 리플레이 녹화 중이면 막는다."""
+        if self.replay_running():
+            raise RuntimeError(
+                "리플레이 녹화 중에는 관제를 끌 수 없습니다 (끝난 뒤 다시 누르세요)"
+            )
+        saved = None
+        if self.rec.recording:
+            session = self.rec.stop()
+            saved = session.session_id
+            self.log(f"관제 종료 전에 녹화를 끝내고 저장: {saved}")
+        self.log("관제 종료 요청", "warn")
+        return {"stopping": True, "saved_session": saved}
+
     def shutdown(self) -> None:
         self._stop_flag.set()
         if self.rec.recording:

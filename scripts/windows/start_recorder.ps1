@@ -5,7 +5,8 @@
 #   2) 가상환경 만들기: %LOCALAPPDATA%\ChronosCoach\venv-py312 (저장소 밖, 개인 경로 고정 없음)
 #   3) pyproject.toml 의 의존성 설치 (바뀌었을 때만 다시 설치)
 #   4) FFmpeg 찾기 (없으면 winget 으로 설치할지 묻는다)
-#   5) scripts\record_web.py 실행 → 브라우저가 열린다
+#   5) scripts\record_web.py 를 창 없이(pythonw) 실행 → 브라우저가 열리고 이 창은 닫힌다
+#      끌 때는 관제 화면의 '관제 종료' 버튼. 검은 창으로 보려면 --foreground
 #
 # 저장 위치: 환경변수 ARTIFACT_ROOT 가 있으면 그것, 없으면 저장소의 artifacts\ (Git 제외 폴더).
 #   저장소가 WSL 안(\\wsl...)에 있으면 영상 쓰기가 느려지므로 %SystemDrive%\ChronosData 를 쓴다.
@@ -111,5 +112,21 @@ if (-not $env:ARTIFACT_ROOT -and $Repo.StartsWith('\\')) {
 }
 if ($env:ARTIFACT_ROOT) { Say "저장 위치: $env:ARTIFACT_ROOT\recordings" }
 $env:PYTHONPATH = Join-Path $Repo 'src'
-& $VenvPy (Join-Path $Repo 'scripts\record_web.py') @Rest
-exit $LASTEXITCODE
+$Script = Join-Path $Repo 'scripts\record_web.py'
+# 기본: 창 없이(pythonw) 백그라운드로 띄우고 이 창은 닫는다. 끌 때는 관제 화면의 '관제 종료' 버튼.
+# 검은 창에서 직접 보고 싶으면: start_recorder.bat --foreground
+$Foreground = $Rest -contains '--foreground'
+# 빈 인자(배치 파일의 %* 가 비었을 때 생김)는 버린다
+$PassArgs = @($Rest | Where-Object { $_ -and $_ -ne '--foreground' })
+if ($Foreground) {
+    & $VenvPy $Script @PassArgs
+    exit $LASTEXITCODE
+}
+$VenvPyw = Join-Path $Venv 'Scripts\pythonw.exe'
+if (-not (Test-Path $VenvPyw)) { Fail "pythonw.exe 가 없습니다: $VenvPyw" }
+$ArgList = @("`"$Script`"", '--background') + ($PassArgs | ForEach-Object { "`"$_`"" })
+Start-Process -FilePath $VenvPyw -ArgumentList $ArgList -WindowStyle Hidden
+Say '녹화 관제를 백그라운드로 켰습니다. 잠시 뒤 브라우저에 관제 화면이 열립니다.'
+Say ("끄기: 관제 화면 오른쪽 위 '관제 종료' 버튼 · 로그: " + (Join-Path $Home2 'recorder.log'))
+Start-Sleep 3
+exit 0

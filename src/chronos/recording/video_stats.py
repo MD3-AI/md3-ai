@@ -67,6 +67,7 @@ def _times_ffprobe(video: Path, probe: str) -> list[float] | None:
             [probe, "-v", "error", "-select_streams", "v:0",
              "-show_entries", "packet=pts_time", "-of", "json", str(video)],
             capture_output=True, text=True, timeout=300, check=True,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),  # 창 없는 관제에서 검은 창 안 띄움
         ).stdout  # fmt: skip
         pk = json.loads(out).get("packets", [])
         return [float(p["pts_time"]) * 1000 for p in pk if "pts_time" in p]

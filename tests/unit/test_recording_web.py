@@ -331,3 +331,61 @@ def test_auto_recording_skips_replay_screen(tmp_path):
     assert not svc.status()["recording"]
     assert sum("리플레이 화면" in e["msg"] for e in svc.logs()) == 1
     svc.shutdown()
+
+
+def test_exit_button_saves_recording_then_stops_server(tmp_path):
+    import time
+
+    called = []
+    svc = RecorderService(tmp_path, demo=True)
+    c = TestClient(create_app(svc, TOKEN, on_exit=lambda: called.append(True)))
+    c.post("/api/record/start", headers=H)
+    r = c.post("/api/app/shutdown", headers=H).json()
+    assert r["stopping"] and r["saved_session"].startswith("rec_")
+    assert not svc.status()["recording"]  # 녹화는 끝내고 저장
+    assert svc.sessions()[0]["status"] == "completed"
+    for _ in range(40):
+        if called:
+            break
+        time.sleep(0.05)
+    assert called == [True]  # 응답 뒤 서버 끄기
+    assert c.post("/api/app/shutdown").status_code == 403  # 토큰 필요
+    svc.shutdown()
+
+
+def test_exit_refused_during_replay_and_without_hook(tmp_path):
+    import threading
+
+    gate = threading.Event()
+    svc = RecorderService(
+        tmp_path, demo=True, lcu_factory=_FakeLcu,
+        replay_factory=lambda lcu, log: _FakeReplay(tmp_path, log, gate),
+    )  # fmt: skip
+    c = TestClient(create_app(svc, TOKEN, on_exit=lambda: None))
+    c.post("/api/replay/start", headers=H, json={"game_id": 42})
+    assert c.post("/api/app/shutdown", headers=H).status_code == 409
+    gate.set()
+    assert (
+        TestClient(create_app(svc, TOKEN))
+        .post("/api/app/shutdown", headers=H)
+        .status_code
+        == 409
+    )
+    svc.shutdown()
+
+
+def test_background_mode_writes_log_and_reopens_running_panel(tmp_path, monkeypatch):
+    spec = importlib.util.spec_from_file_location(
+        "record_web", ROOT / "scripts/record_web.py"
+    )
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    opened = []
+    monkeypatch.setattr(mod.webbrowser, "open", lambda u: opened.append(u))
+    monkeypatch.setattr(mod, "_port_busy", lambda h, p: True)
+    url_file = mod._url_file(8765)
+    url_file.parent.mkdir(parents=True)
+    url_file.write_text("http://127.0.0.1:8765/?t=abc\n", encoding="utf-8")
+    assert mod.main(["--demo"]) == 0  # 이미 켜져 있으면 새로 켜지 않고 화면만 다시 연다
+    assert opened == ["http://127.0.0.1:8765/?t=abc"]
