@@ -77,6 +77,21 @@ def test_assign_splits_by_session_and_fight():
         assign_splits(imgs, by="frame")
 
 
+def test_assign_splits_shares_unseen_session_by_fight():
+    imgs = [parse_task(_task(i, [], fight=f"fight_{i // 2:03d}", session="new" if i < 8 else "old"))
+            for i in range(10)]  # fmt: skip
+    got = assign_splits(imgs, by="session", val={"new"}, test={"new"})
+    # 같은 교전은 한쪽에만, 학습에는 그 경기가 없다
+    assert [got[i] for i in range(8)] == ["val"] * 2 + ["test"] * 2 + ["val"] * 2 + ["test"] * 2  # fmt: skip
+    assert got[8] == got[9] == "train"
+
+
+def test_assign_splits_rejects_duplicate_task_ids():
+    imgs = [parse_task(_task(1, [], session=s)) for s in ("a", "b")]
+    with pytest.raises(ValueError, match="task_id"):
+        assign_splits(imgs, by="session", val={"b"})
+
+
 def test_export_script_writes_yolo_folder(tmp_path):
     spec = importlib.util.spec_from_file_location("export_hp_bar_yolo", ROOT / "scripts" / "export_hp_bar_yolo.py")  # fmt: skip
     mod = importlib.util.module_from_spec(spec)

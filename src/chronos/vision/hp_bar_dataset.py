@@ -107,17 +107,24 @@ def assign_splits(
     """task_id → train/val/test.
 
     by="session": val·test 에 적은 세션 ID 만 그쪽으로, 나머지는 train.
+      같은 세션을 val·test 에 모두 적으면 그 경기의 교전을 번갈아 나눈다 (학습에 없는 경기 1개로 둘 다 할 때).
     by="fight": 교전을 시간 순서로 늘어놓고 every 개마다 하나씩 val, test (나머지 train).
     """
+    if len({i.task_id for i in images}) != len(images):
+        raise ValueError(
+            "task_id 가 겹침: 여러 내보내기를 합칠 때는 번호를 새로 매길 것"
+        )
     if by == "session":
-        return {
-            i.task_id: "val"
-            if i.session_id in val
-            else "test"
-            if i.session_id in test
-            else "train"
-            for i in images
-        }
+        # val·test 에 같이 적은 세션은 교전을 번갈아 val, test 로 (train 에는 안 들어감)
+        shared = sorted(
+            {(i.session_id, i.fight_id) for i in images if i.session_id in val & test}
+        )
+        half = {k: "val" if n % 2 == 0 else "test" for n, k in enumerate(shared)}
+        split_of = {}
+        for i in images:
+            rest = "val" if i.session_id in val else "test" if i.session_id in test else "train"  # fmt: skip
+            split_of[i.task_id] = half.get((i.session_id, i.fight_id), rest)
+        return split_of
     if by != "fight":
         raise ValueError(f"알 수 없는 나누기 방식: {by}")
     keys = sorted({(i.session_id, i.fight_id) for i in images})

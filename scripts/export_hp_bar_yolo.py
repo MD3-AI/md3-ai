@@ -7,6 +7,7 @@
 결과 (기본 <artifact_root>/vision/datasets/hp_bars_v1/):
   images/{train,val,test}/*.jpg, labels/{train,val,test}/*.txt, dataset.yaml, manifest.json
 - 그림은 Label Studio 폴더(--ls-root)에서 복사한다. 이름: <세션>__<원래 이름>.
+- 학습에 안 쓴 경기가 하나면 --val-sessions 와 --test-sessions 에 같은 ID 를 적는다 (교전을 번갈아 나눔).
 - 경기가 하나뿐이면 세션 단위로 나눌 수 없어 멈춘다. 그때만 --split-by fight (참고용 평가).
 - 다른 플레이어가 보이는 그림이다. 로컬에만 두고 커밋·공유하지 않는다. 저장소 안이면 data/·artifacts/ 만 허용.
 """
@@ -142,6 +143,8 @@ def main(argv: list[str] | None = None) -> int:
             "warning": (
                 "교전 단위: 같은 경기 프레임이 학습·평가에 섞여 점수가 부풀 수 있음 (참고용)"
                 if args.split_by == "fight"
+                else "검증·평가가 같은 경기의 다른 교전 (학습에는 없는 경기). 평가 점수가 조금 부풀 수 있음"
+                if val & test
                 else None
             ),
         },
