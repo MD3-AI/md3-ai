@@ -10,7 +10,8 @@
 2. 작업 파일: `python scripts/make_hp_bar_label_tasks.py <artifact_root>/vision/fight_frames/<세션> --target 300`
    - 같은 간격으로 고른 그림을 `data/processed/label_candidates/hp_bars/<세션>/` (Git 제외)에 복사하고, 본인 시점 규칙 v1 결과를 **초안(predictions)** 으로 채운다. 초안은 정답이 아니다.
    - 기본 초안은 체력 줄 가운데 점(`--shape point`, 한 번 클릭 방식). 예전 박스 초안은 `--shape box`.
-3. Label Studio 를 `LOCAL_FILES_DOCUMENT_ROOT=<저장소>/data` 로 켜고 `tasks.json` 을 가져온다 (각자 로컬 스크립트, 계정·토큰은 Git 에 넣지 않음).
+3. Label Studio 를 `LOCAL_FILES_DOCUMENT_ROOT=<저장소>/data` 로 켜고 `tasks.json` 을 가져온다 (계정·토큰은 Git 에 넣지 않음).
+   - Windows: `scripts/windows/start_labelstudio.bat` 더블클릭 (설치부터 켜기까지, 설정만 보기는 `--check`). Windows 보안(애플리케이션 제어 정책)이 `psycopg` 를 막는 PC 에서는 켜지지 않으므로 WSL 에서 켠다.
 4. 작업을 열면 초안 점이 보인다. 틀린 것은 지우고, 빠진 것은 찍고, 라벨이 틀리면 바꾼 뒤 제출한다.
 
 ## 클래스

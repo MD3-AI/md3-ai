@@ -4,6 +4,14 @@
 
 ## 2026-12-28
 
+### ODK2 · 팀원용 라벨 스튜디오 실행 파일 (Windows)
+
+- **변경 내용** — `scripts/windows/start_labelstudio.bat`(+`.ps1`): 더블클릭하면 전용 가상환경(`%LOCALAPPDATA%\ChronosCoach\venv-labelstudio`)에 label-studio 1.23.2를 설치하고 저장소 `data/`를 그림 폴더로 연결해 `http://localhost:8080`으로 켠다. 이미 켜져 있으면 화면만 연다. `--check`는 설정만 보여 준다. 의존성은 `labelstudio-constraints.txt`로 고정했다. 이 PC에서만 접속되게 하고(기본값은 같은 네트워크에 열림) 사용 통계·오류 내용의 외부 전송을 껐다. 라벨링 기준 문서에 켜는 법을 적었다.
+- **이유** — 팀원이 라벨 스튜디오를 켤 실행 파일이 없었다. 버전을 고정하지 않으면 sentry-sdk 3.x가 깔려 시작하지 못했다.
+- **검증** — **Windows에서 라벨 스튜디오가 실제로 켜지는 것은 미확인.** A의 PC에서는 가상환경·설치까지 되고, Windows 애플리케이션 제어 정책이 `psycopg` DLL을 막아 안내문을 내고 멈춘다(보안 설정은 바꾸지 않음). 같은 켜기 명령은 WSL의 같은 label-studio 버전에서 로그인 화면 응답과 127.0.0.1 전용 접속을 확인했다. PowerShell 문법 오류 0, `--check`는 초기 버전에서 확인.
+- **팀원 확인** — B: 자기 PC에서 `start_labelstudio.bat`이 켜지는지 확인 필요. 라벨 그림은 들어 있지 않으며 공유·커밋하지 않는다.
+- **다음 작업** — B의 실행 결과에 따라 수정.
+
 ### ODK2 · 녹화 관제를 창 없이 백그라운드로 실행, 화면에서 끄는 "관제 종료" 버튼
 
 - **변경 내용** — `start_recorder.bat`이 `pythonw`로 관제를 창 없이 켠다(`--foreground`면 예전처럼 창에서 실행). 출력과 시작 오류는 `%LOCALAPPDATA%\ChronosCoach\recorder.log`, 접속 주소는 `panel_url.txt`에 적는다(로그에는 토큰을 쓰지 않는다). 이미 켜져 있으면 새로 켜지 않고 저장된 주소로 화면만 연다. 화면 위쪽 "관제 종료" 버튼 → `/api/app/shutdown`: 녹화 중이면 저장한 뒤 끄고, 리플레이 녹화 중에는 거절한다. ffprobe 실행 때 검은 창이 뜨지 않게 했다. 배치 파일이 넘기는 빈 인자를 버린다.
