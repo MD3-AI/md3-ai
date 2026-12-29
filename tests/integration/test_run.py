@@ -37,7 +37,7 @@ def test_menu_and_demo():
         assert "usage:" not in run(choice="")
         assert not db.exists()
         assert not (Path(folder) / "logs").exists()
-        assert "13개" in run("init")
+        assert "14개" in run("init")
         run("import")
         output = run(choice="2\n")
         assert "partial" in output and "대안 2개" in output

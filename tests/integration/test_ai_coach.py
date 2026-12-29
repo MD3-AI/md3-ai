@@ -7,7 +7,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from chronos.agents.llm import LLMError
-from chronos.agents.scene_coach import check, pick_lessons
+from chronos.agents.scene_coach import check, pick_lessons, pick_principles
 from chronos.analysis.death_facts import death_scenes
 from chronos.analysis.economy import Item
 from chronos.analysis.fights import MatchView
@@ -134,6 +134,39 @@ def test_lessons_reach_the_model_and_advice_can_be_graded(client, monkeypatch):
     assert made["kind"] == "ai" and made["ai"]["lessons"] == ["라인전이 끝난 뒤예요"]
     saved = client.put(f"/grading/KR_1/{made['id']}", json={"verdict": "good"})
     assert saved.status_code == 200
+
+
+def test_principles_apply_to_any_match_and_can_be_changed(client, monkeypatch):
+    url = "/grading/principles"
+    body = {"situation": "미드에서 혼자 죽었을 때", "judgment": "8초 기다렸다 큰 지팡이를 사고 간다"}  # fmt: skip
+    made = client.post(url, json=body).json()
+    advice = "제드와 싸우기 전에 8초 기다렸다가 큰 지팡이를 사고 다시 싸우러 가세요."
+    follow = answer(advice, principle_ids=["P1"])
+    fake, state = run(client, monkeypatch, follow)
+    assert "판단 기준 1개 중 1개" in state["message"]
+    assert "P1: 상황: 미드에서 혼자 죽었을 때" in fake.asked[0]
+    item = client.get("/grading/KR_1").json()["items"][0]
+    assert "8초" in item["ai"]["principles"][0]
+    # 따랐다고 밝히지 않으면 기준에만 있는 숫자와 아이템은 쓸 수 없다
+    assert run(client, monkeypatch, *[answer(advice)] * 2)[1]["status"] == "error"
+
+    changed = {**body, "judgment": "물러난다", "reason": "아군이 없다"}
+    assert client.put(f"{url}/{made['id']}", json=changed).status_code == 200
+    [row] = client.get(url).json()
+    assert row["judgment"] == "물러난다" and row["reason"] == "아군이 없다"
+    assert client.get("/grading/lessons").json()["principles"] == [row]
+    assert client.post(url, json={"situation": " ", "judgment": "x"}).status_code == 422
+    assert client.delete(f"{url}/{made['id']}").status_code == 204
+    assert client.get(url).json() == []
+    assert client.put(f"{url}/{made['id']}", json=changed).status_code == 404
+
+
+def test_similar_principles_come_first():
+    [scene] = death_scenes(view(), ITEMS, 1)
+    rows = [{"id": str(i), "situation": "바론 앞에서 대치할 때"} for i in range(8)]
+    rows.append({"id": "mid", "situation": "미드에서 제드에게 죽었을 때"})
+    picked = pick_principles(scene, "아리", rows)
+    assert len(picked) == 6 and picked[0]["id"] == "mid"
 
 
 def test_bad_answers_are_retried_once_then_dropped(client, monkeypatch):

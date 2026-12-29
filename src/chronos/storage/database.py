@@ -75,6 +75,8 @@ reports = payload_table("reports", key("run_id", "analysis_runs.run_id"))
 advice_grades = payload_table("advice_grades", key("match_id"), key("advice_id"))
 # 가르친 내용을 읽고 로컬 모델이 쓴 조언. 챔피언마다 다시 만들면 통째로 바꾼다
 ai_advice = payload_table("ai_advice", key("match_id"), key("champion"))
+# 어느 경기에나 쓰는 사람의 판단 기준
+coach_principles = payload_table("coach_principles", key("principle_id"))
 # 장면 리포트 검수. scene_id 는 리포트 안의 원본 장면 키다
 feedback_revisions = payload_table(
     "feedback_revisions",

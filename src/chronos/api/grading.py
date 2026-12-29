@@ -13,6 +13,7 @@ from sqlalchemy.dialects.sqlite import insert
 
 from chronos.api.ai_coach import saved_advice
 from chronos.api.match_review import load_review
+from chronos.api.principles import all_principles
 from chronos.api.video import local_only
 from chronos.evaluation.grading import flatten, summarize
 from chronos.paths import ROOT
@@ -30,7 +31,7 @@ class Grade(BaseModel):
     )
     edited: str = Field(default="", max_length=1000)
     note: str = Field(default="", max_length=1000)
-    # 나중에 AI 에 넘길 설명. 지금은 저장만 하고 어떤 모델에도 보내지 않는다
+    # "AI로 분석하기"를 누르면 이 PC의 로컬 모델이 읽는다
     lesson: str = Field(default="", max_length=2000)
 
 
@@ -99,7 +100,7 @@ def export(request: Request):
 
 @router.get("/lessons")
 def lessons(request: Request):
-    """AI에게 가르칠 내용만 장면 정보와 함께 내려받는다."""
+    """AI에게 가르칠 내용(장면 정보 포함)과 판단 기준만 내려받는다."""
     rows = [
         {
             "match_id": g["match_id"],
@@ -115,7 +116,11 @@ def lessons(request: Request):
         if g.get("lesson")
     ]
     return JSONResponse(
-        {"format": "scene-lessons-1", "lessons": rows},
+        {
+            "format": "scene-lessons-1",
+            "lessons": rows,
+            "principles": all_principles(request.app.state.engine),
+        },
         headers={
             "Content-Disposition": 'attachment; filename="scene-lessons.json"',
             "Cache-Control": "private, no-store",

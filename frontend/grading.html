@@ -22,6 +22,7 @@ textarea{width:100%;resize:vertical}label{display:block;margin-top:14px;font-siz
 video{display:block;width:100%;aspect-ratio:16/9;background:#04080c;border-radius:10px}
 #do{font-size:18px;background:#112b31;border-left:3px solid #64e4cd;padding:10px 14px;margin:12px 0}
 #verdicts{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:14px}
+#principles article{border-top:1px solid #273341;padding:10px 0}#principles article p{margin:2px 0;white-space:pre-wrap;overflow-wrap:anywhere}
 #left{position:sticky;top:12px}#error{color:#ffb0a6}progress{width:100%;accent-color:#64e4cd}
 table{border-collapse:collapse;width:100%;font-size:14px}th,td{text-align:right;padding:6px 8px;border-bottom:1px solid #273341}th:first-child,td:first-child{text-align:left}
 .scroll{overflow-x:auto}#recent button{display:block;width:100%;text-align:left;margin-top:8px}
@@ -34,6 +35,16 @@ table{border-collapse:collapse;width:100%;font-size:14px}th,td{text-align:right;
 <p id="error" role="alert"></p>
 <section id="picks" class="card" hidden><h2>채점할 경기</h2><div id="pickRows" class="line"></div></section>
 <div id="recent"></div>
+<section id="principles" class="card bar"><h2>판단 기준</h2>
+<p class="note">어느 경기에나 쓰는 기준을 적으세요. "AI로 분석하기"를 다시 누르면 상황이 비슷한 기준을 AI가 함께 읽습니다. 이 PC에만 저장됩니다.</p>
+<form id="rule">
+<label for="situation">상황</label><input id="situation" style="width:100%" required minlength="2" maxlength="300" placeholder="예: 정글이 반대쪽에 있는데 두 명 이상에게 죽었을 때">
+<label for="judgment">판단</label><textarea id="judgment" rows="2" required minlength="2" maxlength="500" placeholder="예: 싸움을 받지 말고 포탑까지 물러난다."></textarea>
+<label for="reason">이유 (선택)</label><textarea id="reason" rows="2" maxlength="500" placeholder="예: 도와줄 아군이 없어 이겨도 이어서 얻을 것이 적다."></textarea>
+<div class="line bar"><button class="primary" id="ruleSave">추가</button><button type="button" id="ruleCancel" hidden>고치기 취소</button><span id="ruleNote" class="note" role="status"></span></div>
+</form>
+<details id="ruleBox"><summary id="ruleCount">적어 둔 기준</summary><div id="rules"></div></details>
+</section>
 <section id="grade" hidden>
 <div class="line bar">
 <select id="who" aria-label="채점할 챔피언"></select>
@@ -62,7 +73,7 @@ table{border-collapse:collapse;width:100%;font-size:14px}th,td{text-align:right;
 <label for="edited">조언 고치기</label><textarea id="edited" rows="4" maxlength="1000"></textarea>
 <button id="restore" type="button">원래 문장으로</button>
 <label for="lesson">AI에게 가르칠 내용 (선택)</label><textarea id="lesson" rows="4" maxlength="2000" placeholder="이 장면에서 AI가 알아야 할 것을 적으세요. 예: 아리 매혹이 빠진 직후라 여기서는 들어가도 됐다."></textarea>
-<p class="note">지금은 이 PC에 저장만 합니다. AI를 연결하면 이 장면 정보와 함께 넘길 수 있습니다.</p>
+<p class="note">이 PC에만 저장합니다. "AI로 분석하기"를 다시 누르면 AI가 비슷한 장면에서 읽습니다. 어느 경기에나 맞는 기준은 위의 "판단 기준"에 적으세요.</p>
 <label for="note">나만 보는 메모 (선택)</label><textarea id="note" rows="2" maxlength="1000"></textarea>
 <div class="line bar"><button id="prev" type="button">← 이전</button><button id="next" type="button" class="primary">다음 →</button><span id="saved" class="note" role="status"></span></div>
 <p class="note">단축키: 1~4 판정, ←/→ 이동, Space 재생·멈춤</p>
@@ -200,7 +211,7 @@ function show(){
  $('title').textContent=item.who+' · '+(KIND[item.kind]||item.kind);
  $('when').textContent='기록 · '+item.when;$('do').textContent=item.do;
  const ai=item.ai;$('basis').hidden=!ai;
- $('facts').replaceChildren(...(ai?[...ai.facts,...ai.lessons.map(t=>'가르침: '+t)]:[]).map(t=>el('li',t)));
+ $('facts').replaceChildren(...(ai?[...ai.facts,...(ai.principles||[]).map(t=>'판단 기준 · '+t),...ai.lessons.map(t=>'가르침: '+t)]:[]).map(t=>el('li',t)));
  $('edited').value=d.edited||item.do;$('note').value=d.note;$('lesson').value=d.lesson;buttons();
  $('prev').disabled=index===0;
  for(const c of item.clips.filter(c=>!find(c,item))){const b=el('button','롤 리플레이로 '+clock(c[0])+' 보기');b.type='button';b.onclick=()=>replay(c[0]);$('replay').append(b)}
@@ -284,6 +295,36 @@ async function summary(){
   $('table').append(table)
  }catch(e){$('total').textContent='채점 결과를 읽지 못했습니다. '+e.message}
 }
+// 판단 기준: 경기와 상관없이 적고 고친다
+let editing=null;
+function editRule(r){
+ editing=r?.id||null;for(const k of ['situation','judgment','reason'])$(k).value=r?.[k]||'';
+ $('ruleSave').textContent=editing?'고친 내용 저장':'추가';$('ruleCancel').hidden=!editing;if(r)$('situation').focus()
+}
+async function rules(){
+ try{
+  const rows=await api('/grading/principles');$('ruleCount').textContent='적어 둔 기준 '+rows.length+'개';
+  $('rules').replaceChildren(...rows.map(r=>{
+   const box=el('article'),line=el('div'),change=el('button','고치기'),drop=el('button','지우기');line.className='line';
+   box.append(el('p','상황 · '+r.situation),el('p','판단 · '+r.judgment));if(r.reason)box.append(el('p','이유 · '+r.reason));
+   change.type=drop.type='button';change.onclick=()=>editRule(r);
+   drop.onclick=async()=>{
+    if(!confirm('이 판단 기준을 지울까요?'))return;
+    try{await api('/grading/principles/'+r.id,'DELETE');if(editing===r.id)editRule(null);$('ruleNote').textContent='지웠습니다.';rules()}catch(e){$('ruleNote').textContent=e.message}
+   };
+   line.append(change,drop);box.append(line);return box}))
+ }catch(e){$('ruleNote').textContent='판단 기준을 읽지 못했습니다. '+e.message}
+}
+$('ruleCancel').onclick=()=>editRule(null);
+$('rule').onsubmit=async e=>{
+ e.preventDefault();$('ruleSave').disabled=true;
+ const body=Object.fromEntries(['situation','judgment','reason'].map(k=>[k,$(k).value.trim()]));
+ try{
+  await api('/grading/principles'+(editing?'/'+editing:''),editing?'PUT':'POST',body);
+  editRule(null);$('ruleNote').textContent='저장했습니다. 다음 AI 분석부터 씁니다.';$('ruleBox').open=true;rules()
+ }catch(e){$('ruleNote').textContent='저장하지 못했습니다. '+e.message}
+ finally{$('ruleSave').disabled=false}
+};
 async function picks(){
  try{
   const rows=await api('/grading/matches');$('picks').hidden=!rows.length;
@@ -320,7 +361,7 @@ async function load(champion=''){
  finally{if(mine===ticket)$('run').disabled=false}
 }
 $('open').onsubmit=e=>{e.preventDefault();load()};
-summary();
+summary();rules();
 // 주소로 바로 열기: /grading#KR_123/malphite
 const linked=location.hash.match(/^#(KR_[0-9]{1,20})(?:\/([a-z]+))?$/);
 if(linked){$('matchId').value=linked[1];load(linked[2]||'')}

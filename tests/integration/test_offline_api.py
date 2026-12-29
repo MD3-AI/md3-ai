@@ -79,6 +79,7 @@ def test_reimport_and_reanalysis(db_dir):
             "reports": 2,
             "advice_grades": 0,
             "ai_advice": 0,
+            "coach_principles": 0,
             "feedback_revisions": 0,
             "feedback_selection": 0,
         }

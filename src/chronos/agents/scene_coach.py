@@ -15,9 +15,10 @@ from typing import Any
 
 from chronos.agents.llm import LLMClient
 
-PROMPT_VERSION = "scene-coach-3"
+PROMPT_VERSION = "scene-coach-4"
 MAX_ATTEMPTS = 2
 MAX_LESSONS = 6
+MAX_PRINCIPLES = 6
 MIN_CHARS, MAX_CHARS = 30, 400
 
 SYSTEM = """너는 리그 오브 레전드 복기 코치다. 끝난 경기에서 한 선수가 죽은 장면 하나를 보고 그 선수에게 짧게 조언한다.
@@ -25,9 +26,10 @@ SYSTEM = """너는 리그 오브 레전드 복기 코치다. 끝난 경기에서
 근거:
 - 이 장면에서 일어난 일은 "사실"에 적힌 것뿐이다. 체력, 원콤 여부, 스킬이 맞았는지, 웨이브, 시야, 쿨타임은 기록에 없으니 말하지 않는다.
 - "가르침"은 다른 장면을 보고 코치가 알려 준 판단 기준이다. 기준만 가져오고, 가르침에 나온 체력·위치·챔피언 이야기를 이 장면의 일로 옮기지 않는다. 조건이 맞지 않는 가르침은 쓰지 않는다.
+- "판단 기준"은 코치가 정한 일반 원칙이다. "상황"이 이 장면의 사실과 맞을 때만 따르고, 쓴 기준의 번호를 principle_ids 에 적는다. 상황에 숫자가 있으면 사실의 숫자와 먼저 비교한다(예: "골드 1500 이상"인데 사실이 "최소 900"이면 쓰지 않는다). 맞는지 사실로 알 수 없어도 쓰지 않는다.
 
 순서:
-1. lesson_use: 이 장면에 맞는 가르침과 그 기준을 한 문장으로. 없으면 "없음".
+1. lesson_use: 이 장면에 맞는 판단 기준이나 가르침을 한 문장으로. 없으면 "없음".
 2. why: 죽은 까닭 가운데 가장 큰 것 하나를 한 문장으로. 몇 대 몇이었는지, 주고받은 결과, 레벨 차이, 들고 있던 골드, 라인 상태에서 고른다.
 3. advice: 그 까닭을 고치는 행동을 두 문장으로. 언제, 누구의 어떤 스킬을, 어떻게 할지 쓴다.
 
@@ -35,7 +37,7 @@ SYSTEM = """너는 리그 오브 레전드 복기 코치다. 끝난 경기에서
 - "이미 한 조언"과 다른 이야기를 한다. 마법 저항력 아이템 이야기를 이미 했으면 다시 하지 않는다.
 - "주의하세요", "거리를 유지하세요"처럼 누구에게나 할 말로 끝내지 않는다.
 - 아이템은 "사실"에 이름이 나온 것만 말한다.
-- 이긴다고 보장하거나 탓하지 않는다. 한국어 존댓말(~해요, ~하세요)로만 쓴다. F1, L1 같은 번호는 문장에 쓰지 않는다.
+- 이긴다고 보장하거나 탓하지 않는다. 한국어 존댓말(~해요, ~하세요)로만 쓴다. F1, L1, P1 같은 번호는 문장에 쓰지 않는다.
 JSON 으로만 답한다."""
 
 HINTS = {
@@ -48,7 +50,7 @@ HINTS = {
     "guarantee": "이긴다고 보장하는 말을 지운다",
     "unseen": "체력, 원콤, 웨이브 위치, 시야, 스킬 쿨은 이 장면 기록에 없으므로 그 말을 지운다",
     "repeat": "이미 한 조언과 다른, 이 장면만의 이유와 행동을 쓴다",
-    "ids": "문장에서 F1, L1 같은 번호를 지운다",
+    "ids": "문장에서 F1, L1, P1 같은 번호를 지운다",
 }
 NOT_KOREAN = re.compile(r"[\u3040-\u30ff\u4e00-\u9fff\u0400-\u04ff]")
 UNSEEN = re.compile(r"원콤|체력|웨이브\s*(의\s*)?(위치|상태)|시야|쿨다운|쿨타임")
@@ -68,6 +70,27 @@ def pick_lessons(
     return sorted(lessons, key=lambda x: (-score(x), x["id"]))[:MAX_LESSONS]
 
 
+def pick_principles(
+    scene: Mapping[str, Any], champion: str, principles: Sequence[Mapping[str, Any]]
+) -> list[Mapping[str, Any]]:
+    """상황에 적힌 낱말이 장면의 사실에 많이 나올수록 먼저. 점수가 같으면 최근 것 먼저.
+    조사("라인전이")가 붙어도 찾도록 낱말의 앞 두 글자만 본다."""
+    text = champion + " " + " ".join(scene["facts"].values())
+
+    def score(x):
+        return sum(
+            w in text
+            for w in set(re.findall(r"(?<![가-힣])[가-힣]{2}", x["situation"]))
+        )
+
+    return sorted(principles, key=score, reverse=True)[:MAX_PRINCIPLES]
+
+
+def principle_text(x: Mapping[str, Any]) -> str:
+    why = f" / 이유: {x['reason']}" if x.get("reason") else ""
+    return f"상황: {x['situation']} / 판단: {x['judgment']}{why}"
+
+
 def lesson_text(x: Mapping[str, Any]) -> str:
     said = [f"예전 장면: {x['who']}, {x['when']}", f"그때 앱의 조언: {x['do']}"]
     if x.get("verdict") in ("bad", "unsure"):
@@ -81,19 +104,20 @@ def lesson_text(x: Mapping[str, Any]) -> str:
     return "\n  ".join(said)
 
 
-def _schema(facts: Sequence[str], lessons: Sequence[str]) -> dict[str, Any]:
+def _schema(
+    facts: Sequence[str], lessons: Sequence[str], principles: Sequence[str]
+) -> dict[str, Any]:
     ids = {"type": "array", "items": {"type": "string", "enum": list(facts)}}
     fields: dict[str, Any] = {
-        **({"lesson_use": {"type": "string"}} if lessons else {}),
+        **({"lesson_use": {"type": "string"}} if lessons or principles else {}),
         "why": {"type": "string"},
         "advice": {"type": "string"},
         "fact_ids": {**ids, "minItems": 1},
     }
-    if lessons:
-        fields["lesson_ids"] = {
-            "type": "array",
-            "items": {"type": "string", "enum": list(lessons)},
-        }
+    for name, known in (("lesson_ids", lessons), ("principle_ids", principles)):
+        if known:
+            items = {"type": "string", "enum": list(known)}
+            fields[name] = {"type": "array", "items": items}
     return {
         "type": "object",
         "properties": fields,
@@ -102,33 +126,42 @@ def _schema(facts: Sequence[str], lessons: Sequence[str]) -> dict[str, Any]:
     }
 
 
+def numbers(text: str) -> set[str]:
+    return set(re.findall(r"\d+", text))
+
+
 def check(
     raw: str,
     scene: Mapping[str, Any],
     names: Sequence[str],
     lessons: Sequence[str],
     earlier: Sequence[str] = (),
+    principles: Mapping[str, str] | None = None,
 ) -> tuple[dict[str, Any], list[str]]:
+    principles = principles or {}
     try:
         answer = json.loads(raw)
         why, advice = answer["why"].strip(), answer["advice"].strip()
         facts = list(dict.fromkeys(answer["fact_ids"]))
         used = list(dict.fromkeys(answer.get("lesson_ids") or []))
+        rules = list(dict.fromkeys(answer.get("principle_ids") or []))
         if not facts or set(facts) - set(scene["facts"]) or set(used) - set(lessons):
             raise ValueError
+        # 따랐다고 밝힌 판단 기준의 숫자와 아이템은 행동(advice)에만 쓸 수 있다
+        taught = " ".join(principles[k] for k in rules)
     except (ValueError, KeyError, TypeError, AttributeError):
         return {}, ["json"]
     text, known = why + " " + advice, " ".join(scene["facts"].values())
     problems = []
     if not MIN_CHARS <= len(advice) <= MAX_CHARS or not why:
         problems.append("length")
-    if re.search(r"\b[FL]\d+", text):
+    if re.search(r"\b[FLP]\d+", text):
         problems.append("ids")
-    elif set(re.findall(r"\d+", text)) - set(re.findall(r"\d+", known)):
+    elif numbers(why) - numbers(known) or numbers(advice) - numbers(known + taught):
         problems.append("number")
     if any(n in text and n not in scene["champions"] for n in names):
         problems.append("champion")
-    if any(n in text for n in scene["other_items"]):
+    if any(n in why or (n in advice and n not in taught) for n in scene["other_items"]):
         problems.append("item")
     if NOT_KOREAN.search(text):
         problems.append("not_korean")
@@ -144,6 +177,7 @@ def check(
         "advice": advice,
         "fact_ids": facts,
         "lesson_ids": used,
+        "principle_ids": rules,
     }, problems
 
 
@@ -154,11 +188,16 @@ def coach(
     lessons: Sequence[Mapping[str, Any]],
     llm: LLMClient,
     earlier: Sequence[str] = (),
+    principles: Sequence[Mapping[str, Any]] = (),
 ) -> dict[str, Any] | None:
     """조언 하나. 검사를 두 번 통과하지 못하면 None. 모델이 꺼져 있으면 LLMError."""
     picked = {f"L{i}": x for i, x in enumerate(lessons, 1)}
+    rules = {f"P{i}": x for i, x in enumerate(principles, 1)}
+    told = {k: principle_text(x) for k, x in rules.items()}
     ask = [f"조언받을 선수: {champion}", "사실:"]
     ask += [f"{k}: {v}" for k, v in scene["facts"].items()]
+    if told:
+        ask += ["", "판단 기준:"] + [f"{k}: {v}" for k, v in told.items()]
     if picked:
         ask += ["", "가르침:"] + [f"{k}: {lesson_text(x)}" for k, x in picked.items()]
     if earlier:
@@ -167,13 +206,16 @@ def coach(
         {"role": "system", "content": SYSTEM},
         {"role": "user", "content": "\n".join(ask)},
     ]
-    schema = _schema(list(scene["facts"]), list(picked))
+    schema = _schema(list(scene["facts"]), list(picked), list(rules))
     for _ in range(MAX_ATTEMPTS):
         raw = llm.generate(messages, schema)
-        answer, problems = check(raw, scene, names, list(picked), earlier)
+        answer, problems = check(raw, scene, names, list(picked), earlier, told)
         if not problems:
-            used = [picked[k]["id"] for k in answer["lesson_ids"]]
-            return {**answer, "lesson_ids": used}
+            return {
+                **answer,
+                "lesson_ids": [picked[k]["id"] for k in answer["lesson_ids"]],
+                "principle_ids": [rules[k]["id"] for k in answer["principle_ids"]],
+            }
         messages += [
             {"role": "assistant", "content": raw},
             {

@@ -15,6 +15,7 @@ from chronos.api.feedback import router as feedback_router
 from chronos.api.grading import router as grading_router
 from chronos.api.history import router
 from chronos.api.match_review import router as fights_router
+from chronos.api.principles import router as principles_router
 from chronos.api.replay_view import router as replay_router
 from chronos.api.video import HEADERS, local_only
 from chronos.api.video import router as video_router
@@ -58,6 +59,7 @@ def create_app(url=None):
     app.include_router(video_router)
     app.include_router(clip_router)
     app.include_router(fights_router)
+    app.include_router(principles_router)
     app.include_router(ai_router)
     app.include_router(replay_router)
     app.include_router(grading_router)
