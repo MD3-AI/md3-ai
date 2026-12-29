@@ -4,7 +4,7 @@ from contextlib import asynccontextmanager
 from threading import Lock
 from typing import Literal
 
-from fastapi import FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import select
@@ -12,9 +12,10 @@ from sqlalchemy import select
 from chronos.api.clip_coach import router as clip_router
 from chronos.api.history import router
 from chronos.api.match_review import router as fights_router
+from chronos.api.video import HEADERS, local_only
 from chronos.api.video import router as video_router
 from chronos.collectors.fixture import load_fixture
-from chronos.paths import ROOT
+from chronos.paths import ROOT, artifact_root
 from chronos.pipeline.offline import AnalysisFailed, run_analysis
 from chronos.schemas import Evidence, SceneReport, validate_scene_report_evidence
 from chronos.storage.database import (
@@ -56,6 +57,30 @@ def create_app(url=None):
     @app.get("/", include_in_schema=False)
     def home():
         return FileResponse(ROOT / "frontend/index.html")
+
+    @app.get("/app", include_in_schema=False)
+    def user_app():
+        """사용자 화면 틀. 기존 화면(/)은 그대로 둔다."""
+        return FileResponse(ROOT / "frontend/app.html")
+
+    @app.get("/app/font.woff2", include_in_schema=False)
+    def user_app_font():
+        return FileResponse(
+            ROOT / "frontend/fonts/PretendardVariable.woff2", media_type="font/woff2"
+        )
+
+    @app.api_route(
+        "/app/home-video",
+        methods=["GET", "HEAD"],
+        include_in_schema=False,
+        dependencies=[Depends(local_only)],
+    )
+    def home_video():
+        """첫 화면 배경. 다른 플레이어가 보이는 영상이라 이 PC에서만 연다."""
+        path = artifact_root() / "ui" / "home.mp4"
+        if not path.is_file():
+            raise HTTPException(404, "배경 영상이 없습니다.")
+        return FileResponse(path, media_type="video/mp4", headers=HEADERS)
 
     @app.get("/health")
     def health():

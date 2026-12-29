@@ -185,6 +185,8 @@ conda activate chronos312
 python -m uvicorn chronos.api.main:app --host 127.0.0.1 --port 8000
 ```
 
+사용자 화면 틀은 같은 서버의 `http://127.0.0.1:8000/app`에서 연다. 첫 화면, 로그인(화면만), 검색·영상 넣기, 경기 목록, 분석 순서다. 기존 화면은 `/`에 그대로 있다.
+
 1. [로컬 API 문서](http://127.0.0.1:8000/docs)에서 **Try it out**을 선택한다. `GET /health`로 서버와 DB를 확인한다.
 2. `POST /matches`에 `{"match_id":"fixture_001"}`을 보내고 응답의 경기 UUID를 복사한다.
 3. `POST /matches/{match_id}/analyses`에 경기 UUID를 넣어 실행한다. 반환된 `run_id`로 `GET /analyses/{run_id}`를 조회한다.

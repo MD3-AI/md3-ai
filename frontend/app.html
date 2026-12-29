@@ -1,0 +1,522 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Chronos Coach</title>
+<!--
+  사용자 화면 틀. 첫 화면 → 로그인 → 검색·영상 넣기 → 경기 목록 → 분석.
+  "연결할 곳"이라고 적힌 주석이 아직 기능이 없는 자리다.
+  기존 화면(index.html)과 파일을 나눠 두어 서로 영향을 주지 않는다.
+-->
+<style>
+@font-face{font-family:Pretendard;src:url(/app/font.woff2) format('woff2');font-weight:45 920;font-display:swap}
+:root{
+ color-scheme:dark;
+ --bg:#010a13;--surface:#0b1a2e;--text:#f3efe4;--soft:#cdd3dc;--muted:#a3afbf;
+ --accent:#d9b973;--us:#5fb4ff;--them:#ff8a73;--away:#9aa7b8;--line:#1f3147;--edge:#5a6b80;
+ --gold:linear-gradient(100deg,#f3e2b3,#cfa95c 55%,#a8803a);
+ --panel:linear-gradient(160deg,#12294a,#0a1728 70%)
+}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.65 Pretendard,'Noto Sans KR','Malgun Gothic',sans-serif;word-break:keep-all;overflow-wrap:break-word}
+h1,h2,h3,p{margin:0}
+h1{font-weight:800;line-height:1.25;letter-spacing:-.025em}
+h1:focus{outline:0}
+a{color:var(--accent)}a:hover{color:#f3e2b3}
+button,input{font:inherit;color:inherit}button{cursor:pointer}
+button:disabled{cursor:not-allowed;opacity:.55}
+input::placeholder{color:var(--away)}
+:is(a,button,input,video):focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+.screen{min-height:100vh;padding:0 32px 40px;display:flex;flex-direction:column;background:radial-gradient(1100px 620px at 85% -60px,#17457a66,transparent),radial-gradient(900px 600px at -10% 45%,#5a3a7a33,transparent),linear-gradient(180deg,#0a1a30,#010a13 720px)}
+.screen>header{margin:0 -32px;padding:10px 32px;background:#0b0c0f;border-bottom:1px solid;border-image:linear-gradient(90deg,#c8a35a,#1f3147 45%,transparent) 1}
+.row{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:16px}
+.group{display:flex;flex-wrap:wrap;align-items:center;gap:12px 24px}
+.brand,.link{display:inline-flex;align-items:center;min-height:44px;text-decoration:none}
+.brand,.brand:hover{color:var(--text);font-weight:800;font-size:19px}
+.plain{border:0;background:none;padding:0;color:var(--accent);text-decoration:underline;min-height:44px}
+.btn{display:inline-flex;align-items:center;justify-content:center;min-height:54px;padding:0 24px;border:1px solid var(--edge);border-radius:4px;background:none;color:var(--text);font-size:17px;text-decoration:none}
+.btn:hover{border-color:var(--text);color:var(--text)}
+.btn.main{border:0;background:var(--gold);color:#14100a;font-weight:800}
+.btn.main:hover{filter:brightness(1.12);color:#14100a}
+.btn.small{min-height:44px;padding:0 18px;font-size:16px}
+.field{width:100%;height:54px;padding:0 16px;border:1px solid var(--edge);border-radius:4px;background:var(--surface);font-size:17px}
+.note{color:var(--muted);font-size:15px}
+.soft{color:var(--soft)}
+.status{min-height:26px;color:var(--soft)}
+.status.bad{color:var(--them)}
+#videoStatus:empty{min-height:0;margin-top:-20px}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.stack{display:flex;flex-direction:column}
+.scene{position:relative;overflow:hidden;background:#0d2136;border-radius:6px}
+.scene>svg{position:absolute;inset:0;width:100%;height:100%}
+.unit{position:absolute;width:60px;margin:-28px 0 0 -30px;display:flex;flex-direction:column;align-items:center;gap:8px}
+.unit i{display:block;width:60px;height:8px;background:#0c0d0e}
+.unit b{display:block;height:8px;background:currentColor}
+.unit span{width:32px;height:32px;border-radius:50%;background:currentColor}
+/* 첫 화면 */
+#landing{padding-bottom:0}
+.hero{position:relative;overflow:hidden;margin:0 -32px;min-height:min(80vh,760px);display:flex;align-items:flex-end;padding:120px max(32px,calc((100vw - 1296px)/2)) 72px;background:#0a1728}
+.hero>video,.hero>.scene{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;border-radius:0}
+.hero::after{content:'';position:absolute;inset:0;background:linear-gradient(90deg,#010a13e0,#010a1380 40%,#0a285000 70%),linear-gradient(0deg,#010a13,#010a1300 38%),linear-gradient(200deg,#5a2f8a55,transparent 45%)}
+.hero>div:not(.scene){position:relative;z-index:1;max-width:820px}
+.hero h1{font-size:clamp(46px,7.4vw,104px);line-height:1.08;font-weight:900;font-style:italic;letter-spacing:-.04em}
+.hero h1 em{background:var(--gold);-webkit-background-clip:text;background-clip:text;color:transparent;padding-right:.12em}
+.hero .lede{margin:22px 0 30px;font-size:clamp(18px,1.7vw,22px);color:var(--text);max-width:600px}
+#heroStop{position:absolute;z-index:1;right:32px;bottom:24px;background:#010a13b3}
+.band{margin:0 -32px;padding:72px max(32px,calc((100vw - 1296px)/2))}
+.band>h2{font-size:clamp(28px,3vw,38px);font-weight:900;font-style:italic;letter-spacing:-.03em;margin-bottom:28px}
+.light{background:linear-gradient(180deg,#fff,#e9edf3);color:#0a1428}
+.three{display:grid;grid-template-columns:repeat(auto-fit,minmax(270px,1fr));gap:20px}
+.three>div{padding:28px 26px 30px;color:var(--text);border-radius:6px}
+.three>div:nth-child(1){background:linear-gradient(150deg,#1b4f8f,#0a1930 75%)}
+.three>div:nth-child(2){background:linear-gradient(150deg,#5b3591,#120f2c 75%)}
+.three>div:nth-child(3){background:linear-gradient(150deg,#94691f,#1d1410 75%)}
+.three h3{font-size:23px;font-weight:800;line-height:1.35;margin-bottom:10px}
+.verdict{display:flex;flex-wrap:wrap;gap:24px 56px;align-items:center;justify-content:space-between;background:linear-gradient(100deg,#0f2b4f,#2a1c4e);padding:34px 36px;border-radius:6px}
+.verdict time{display:block;color:var(--accent);font-size:20px;font-weight:800}
+.verdict strong{display:block;font-size:clamp(24px,2.6vw,32px);line-height:1.3;font-weight:800;margin:4px 0 10px}
+footer{border-top:1px solid var(--line);padding:22px 0 32px;font-size:14px;color:var(--muted)}
+/* 로그인 */
+#login main{width:100%;max-width:420px;margin:auto;padding:48px 0;gap:28px}
+#login form{gap:18px}#login label{gap:8px;font-weight:700}
+/* 검색 */
+#home main{width:100%;max-width:920px;margin:0 auto;padding-top:clamp(28px,6vw,76px);gap:44px}
+#home h1{font-size:clamp(34px,4.4vw,54px);font-weight:900;font-style:italic}
+.search{display:flex;flex-wrap:wrap;gap:10px}
+.search .field{flex:999 1 320px;width:auto;min-width:0;height:64px;font-size:20px}
+.search .btn{flex:1 0 150px;min-height:64px}
+#drop{background:var(--panel);border:2px dashed var(--edge);border-radius:6px;padding:30px 32px}
+#drop.over{border-color:var(--accent);filter:brightness(1.25)}
+#drop>div:first-child{flex:1 1 380px;min-width:0}
+#drop h2{font-size:22px;overflow-wrap:anywhere}
+.recent{width:100%;padding:18px 0;border:0;border-top:1px solid var(--line);background:none;text-align:left}
+/* 경기 목록 */
+#games main{width:100%;max-width:1100px;margin:0 auto;padding-top:48px;gap:36px}
+#games h1{font-size:clamp(28px,4vw,40px);overflow-wrap:anywhere}
+.totals{display:flex;flex-wrap:wrap;gap:16px 40px}
+.totals strong{display:block;font-size:26px;font-weight:800}
+.scroll{overflow-x:auto}
+table{width:100%;min-width:760px;border-collapse:separate;border-spacing:0}
+th,td{padding:18px 16px;border-bottom:1px solid var(--line);text-align:left;font-weight:400;font-size:18px}
+thead th{padding:10px 16px;border-color:var(--edge);font-size:15px;color:var(--muted)}
+td .note{display:block}
+.win{color:var(--us);font-weight:700}.loss{color:var(--them);font-weight:700}
+/* 분석 */
+#analysis{gap:24px}
+#login h1{font-weight:900;font-style:italic}
+#analysis h1{font-size:clamp(30px,3.6vw,46px);font-weight:900}
+.cols{display:flex;flex-wrap:wrap;gap:28px;align-items:flex-start}
+.cols main{flex:999 1 620px;min-width:0;gap:20px}
+.cols aside{flex:1 1 360px;min-width:0;gap:22px}
+#stage{aspect-ratio:16/9;border-radius:6px;background:#0c0d0e}
+#stage video{position:absolute;inset:0;width:100%;height:100%}
+#stage .tag{position:absolute;left:20px;top:18px;background:var(--bg);padding:6px 14px;border-radius:6px;font-weight:700}
+#noVideo{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:24px;text-align:center}
+#timeline{background:var(--panel);border-radius:6px;padding:14px 34px 18px}
+#marks{position:relative;height:82px}
+#marks::before{content:'';position:absolute;left:0;right:0;top:27px;height:4px;background:linear-gradient(90deg,#2b4a6e,#6d5a35)}
+.mark{position:absolute;top:5px;width:48px;height:74px;margin-left:-24px;padding:0;border:0;background:none;color:var(--muted);font-size:14px;font-weight:700;display:flex;flex-direction:column;align-items:center;justify-content:space-between}
+.mark i{display:grid;place-items:center;height:48px}
+.mark i::before{content:'';width:16px;height:16px;border-radius:50%;background:var(--dot)}
+.mark[aria-pressed=true]{color:var(--text);z-index:1}
+.mark[aria-pressed=true] i::before{width:28px;height:28px}
+.legend{display:flex;flex-wrap:wrap;gap:6px 20px;font-size:14px;color:var(--muted)}
+.seen{background:var(--panel);border-radius:6px;padding:18px 20px}
+.seen h3{font-size:16px;margin-bottom:12px}
+.sides{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+.sides strong{display:block;font-size:21px;font-weight:800;color:var(--text)}
+.alt{padding:14px 0;border-bottom:1px solid var(--line)}
+.alt strong{font-size:17px}
+#offset{width:96px;height:44px}
+@media(max-width:600px){#landing{padding-bottom:0}.screen{padding:0 18px 32px}#drop{padding:22px 20px}#timeline{padding:14px 26px 18px}.screen>header,.hero,.band{margin-inline:-18px;padding-inline:18px}.screen>header{padding-block:8px}.hero{padding-bottom:88px}.band{padding-block:48px}.verdict{padding:24px 20px}#heroStop{right:18px}}
+</style>
+</head>
+<body>
+
+<section class="screen" id="landing" hidden>
+ <header class="row"><a class="brand" href="#/">Chronos Coach</a><a class="link" href="#/login">로그인</a></header>
+ <main>
+  <section class="hero">
+   <!-- 배경은 이 PC에 있는 실제 게임 영상이다(Git에 없음). 없으면 그림이 대신 보인다. -->
+   <div class="scene" id="heroScene"></div>
+   <video id="heroVideo" src="/app/home-video" muted loop playsinline preload="auto" aria-hidden="true" tabindex="-1" hidden></video>
+   <div>
+    <h1 tabindex="-1">그 한타,<br><em>누가 던졌을까?</em></h1>
+    <p class="lede">팀 탓인지 내 탓인지, 우기지 말고 돌려 봅시다. 끝난 경기의 교전을 하나씩 판정해 드립니다.</p>
+    <div class="group" style="gap:12px"><a class="btn main" href="#/login">판정 받기</a><a class="btn" href="#/example">판정 예시 보기</a></div>
+   </div>
+   <button class="btn small" id="heroStop" type="button" hidden>배경 멈추기</button>
+  </section>
+  <section class="band light">
+   <h2>억울하면 영상부터 봅시다</h2>
+   <div class="three">
+    <div><h3>들어갈 때였나, 뺄 때였나</h3><p>그 순간 화면에 보인 인원과 체력을 놓고 따집니다. 나중에 알게 된 일로 탓하지 않습니다.</p></div>
+    <div><h3>안 간 내가 문제였나</h3><p>내가 없던 한타도 봅니다. 그때 나는 어디 있었고, 갈 수 있었는지 확인합니다.</p></div>
+    <div><h3>내가 캐리한 판은 증거로</h3><p>킬과 도움을 올린 장면만 모아 하이라이트 영상으로 이어 붙입니다.</p></div>
+   </div>
+  </section>
+  <section class="band">
+   <h2>판정은 이렇게 나옵니다</h2>
+   <div class="verdict"><div style="flex:1 1 420px"><time>18:05 강가 교전</time><strong>2대3인데 먼저 들어갔다. 이건 내 잘못</strong><p class="soft">아군 둘을 기다리거나, 물러나서 미드를 정리할 수 있었습니다.</p><p class="note" style="margin-top:10px">지어낸 예시입니다.</p></div><a class="btn main" href="#/example">예시 전체 보기</a></div>
+  </section>
+  <footer>끝난 경기만 다룹니다. 판정은 그때 보인 정보로 한 추정이며 승패를 보장하지 않습니다.<br>Chronos Coach isn't endorsed by Riot Games and doesn't reflect the views or opinions of Riot Games or anyone officially involved in producing or managing League of Legends. League of Legends and Riot Games are trademarks or registered trademarks of Riot Games, Inc.</footer>
+ </main>
+</section>
+
+<section class="screen" id="login" hidden>
+ <header><a class="brand" href="#/">Chronos Coach</a></header>
+ <main class="stack">
+  <div><h1 tabindex="-1" style="font-size:42px">억울한 판, 가져오셨나요?</h1><p class="soft" style="margin-top:8px;font-size:17px">로그인하고 판정받을 경기를 골라 보세요.</p></div>
+  <!-- 연결할 곳: 로그인. 지금은 화면만 있다. 입력칸에 name이 없고 값도 읽지 않는다. -->
+  <form class="stack" id="loginForm" novalidate>
+   <label class="stack">이메일<input class="field" type="email" autocomplete="off" placeholder="name@example.com"></label>
+   <label class="stack">비밀번호<input class="field" type="password" autocomplete="off"></label>
+   <button class="btn main">로그인</button>
+  </form>
+  <div class="row" style="gap:4px 20px"><button class="plain" type="button" data-later="계정 만들기">계정 만들기</button><button class="plain" type="button" data-later="비밀번호 찾기">비밀번호 찾기</button></div>
+  <p class="status" id="loginStatus" role="status"></p>
+  <p class="note" style="border-top:1px solid var(--line);padding-top:20px">로그인 기능은 준비 중입니다. 입력하지 않아도 들어갈 수 있고, 입력한 내용은 저장하거나 보내지 않습니다. 롤 계정 비밀번호는 묻지 않습니다.</p>
+ </main>
+</section>
+
+<section class="screen" id="home" hidden>
+ <header class="row"><a class="brand" href="#/home">Chronos Coach</a><a class="link" href="#/" data-logout>로그아웃</a></header>
+ <main class="stack">
+  <section class="stack" style="gap:22px">
+   <h1 tabindex="-1">어떤 판을 따져 볼까요?</h1>
+   <form class="stack" data-search style="gap:10px">
+    <label for="riot" style="font-weight:700">소환사 검색</label>
+    <div class="search"><input class="field" id="riot" placeholder="게임 이름#태그" minlength="3" maxlength="64" required autocomplete="off"><button class="btn main">경기 찾기</button></div>
+    <p class="note">최근 랭크 경기에서 따져 볼 판을 고릅니다.</p>
+   </form>
+   <div class="group"><p class="status" id="homeStatus" role="status"></p><button class="btn small" id="sample" type="button" hidden>예제 계정으로 보기</button></div>
+  </section>
+  <section class="row" id="drop">
+   <div><h2 id="dropTitle">내 경기 영상 넣기</h2><p class="soft" id="dropText">MP4나 WebM 파일을 여기에 끌어 놓으세요. 직접 녹화한 내 경기여야 합니다.</p></div>
+   <div class="group" style="gap:10px"><button class="btn" id="pick" type="button">영상 선택</button><button class="btn main" id="useVideo" type="button" hidden>영상 열기</button></div>
+  </section>
+  <section><h2 style="font-size:21px;margin-bottom:8px">최근에 본 분석</h2><div id="recent"></div></section>
+  <p class="note"><a href="/">기존 분석 도구 열기</a></p>
+ </main>
+</section>
+
+<section class="screen" id="games" hidden>
+ <header class="row">
+  <div class="group"><a class="brand" href="#/home">Chronos Coach</a>
+   <form data-search class="group" style="gap:8px"><label class="sr" for="riot2">소환사 검색</label><input class="field" id="riot2" style="width:260px;height:46px;font-size:16px" placeholder="게임 이름#태그" minlength="3" maxlength="64" required autocomplete="off"><button class="btn small">검색</button></form></div>
+  <a class="link" href="#/" data-logout>로그아웃</a>
+ </header>
+ <main class="stack">
+  <section class="row" style="align-items:flex-end;gap:24px 48px"><div style="min-width:0"><h1 tabindex="-1" id="who"></h1><p class="soft" id="whoNote"></p></div><div class="totals" id="totals"></div></section>
+  <section id="gameList" hidden><h2 style="font-size:21px;margin-bottom:8px">최근 경기</h2>
+   <div class="scroll"><table><thead><tr><th scope="col">결과</th><th scope="col">챔피언</th><th scope="col">킬 / 데스 / 도움</th><th scope="col">경기</th><th scope="col">분석</th></tr></thead><tbody id="rows"></tbody></table></div>
+  </section>
+  <div class="group"><button class="btn small" id="more" type="button" hidden>이전 경기 더 보기</button><p class="status" id="gamesStatus" role="status"></p></div>
+  <p class="note">영상이 없는 경기는 경기 기록으로만 분석합니다. 화면에 보인 체력과 인원은 영상이 있어야 알 수 있습니다.</p>
+ </main>
+</section>
+
+<section class="screen" id="analysis" hidden>
+ <header class="row"><div class="group"><a class="brand" href="#/home">Chronos Coach</a><a class="link" id="back" href="#/games">경기 목록으로</a></div><div class="group note" id="facts" style="gap:4px 18px"></div></header>
+ <section class="row" style="align-items:flex-end;gap:20px 40px;padding:12px 0 8px">
+  <div style="flex:999 1 560px;min-width:0"><p id="kicker" style="color:var(--accent);font-weight:700;margin-bottom:6px"></p><h1 tabindex="-1" id="headline"></h1><p class="soft" id="lead" role="status" style="margin-top:8px;font-size:17px"></p></div>
+  <button class="btn main" id="showKey" type="button" hidden></button>
+ </section>
+ <div class="cols">
+  <main class="stack">
+   <div class="scene" id="stage">
+    <video id="movie" controls playsinline preload="metadata" hidden></video>
+    <div id="noVideo"><p class="soft" id="noVideoText"></p><button class="btn" id="pickHere" type="button">내 PC 영상 선택</button></div>
+    <div class="tag" id="stageTag" hidden></div>
+   </div>
+   <div class="group" id="videoTools" hidden><label class="note">영상 시차(초) <input class="field" id="offset" type="number" step="0.1" value="0"></label><p class="note" style="flex:1 1 300px">영상이 경기보다 30초 먼저 시작하면 30을 넣으세요.</p></div>
+   <p class="status" id="videoStatus" role="status"></p>
+   <section id="timeline" aria-label="경기 타임라인" hidden><div id="marks"></div><div class="legend" id="legend"></div></section>
+   <section class="row" style="border-top:1px solid var(--line);padding-top:20px"><div><h2 style="font-size:19px">내 하이라이트</h2><p class="note" id="clipText"></p></div>
+    <!-- 연결할 곳: 하이라이트 재생. 경기별 하이라이트 주소가 생기면 버튼을 켠다. -->
+    <div class="group" style="gap:10px"><button class="btn small" type="button" disabled>이어서 보기</button><button class="btn small" type="button" disabled>장면 고르기</button></div></section>
+  </main>
+  <aside class="stack" id="advice" aria-live="polite" hidden></aside>
+ </div>
+</section>
+
+<input type="file" id="file" accept=".mp4,.webm,video/mp4,video/webm" hidden>
+
+<script>
+const $=id=>document.getElementById(id);
+const clock=ms=>Math.floor(ms/60000)+':'+String(Math.floor(ms/1000)%60).padStart(2,'0');
+function el(tag,text='',cls=''){const n=document.createElement(tag);n.textContent=text;n.className=cls;return n}
+function say(id,text,bad=false){$(id).textContent=text;$(id).classList.toggle('bad',bad)}
+async function api(path,body){
+ const r=await fetch(path,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{});
+ let data;
+ try{data=await r.json()}catch{throw Error('서버 응답을 읽지 못했습니다 (HTTP '+r.status+').')}
+ if(!r.ok)throw Error(typeof data.detail==='string'?data.detail:'요청을 처리하지 못했습니다. 입력한 내용을 확인하세요.');
+ return data
+}
+
+/* 지금 보고 있는 것. 새로 고치면 사라지고 브라우저에 저장하지 않는다. */
+const state={riotId:'',sample:false,matches:[],start:0,file:null,view:null,recent:[]};
+let searchTurn=0, viewTurn=0, blobUrl='';
+
+/* 화면 이동: 주소의 # 뒤만 바뀐다. 소환사 이름은 주소에 남기지 않는다. */
+const screens={'':'landing',login:'login',home:'home',games:'games',analysis:'analysis',example:'analysis'};
+const titles={landing:'Chronos Coach',login:'로그인',home:'경기 고르기',games:'경기 목록',analysis:'경기 분석'};
+function show(){
+ const key=location.hash.replace(/^#\/?/,'');
+ if(!(key in screens)||(key==='games'&&!state.riotId)||(key==='analysis'&&!state.view)){location.replace('#/home');return}
+ const name=screens[key];
+ $('movie').pause();
+ for(const id of new Set(Object.values(screens)))$(id).hidden=id!==name;
+ if(key==='example')openExample();
+ else if(key==='analysis'&&state.view.example){location.replace('#/home');return}
+ if(name==='home')drawRecent();
+ playHero();
+ document.title=name==='landing'?titles[name]:titles[name]+' · Chronos Coach';
+ scrollTo(0,0);
+ document.querySelector('#'+name+' h1').focus({preventScroll:true})
+}
+function go(key){if(location.hash==='#/'+key)show();else location.hash='#/'+key}
+addEventListener('hashchange',show);
+
+/* 로그인: 화면만 있다. 입력값을 읽지 않고 지운 뒤 다음 화면으로 간다. */
+$('loginForm').onsubmit=e=>{e.preventDefault();e.target.reset();go('home')};
+document.querySelectorAll('[data-later]').forEach(b=>b.onclick=()=>say('loginStatus',b.dataset.later+' 기능은 준비 중입니다.'));
+document.querySelectorAll('[data-logout]').forEach(a=>a.onclick=()=>{
+ searchTurn++;viewTurn++;closeVideo();
+ Object.assign(state,{riotId:'',sample:false,matches:[],start:0,file:null,view:null,recent:[]});
+ $('riot').value=$('riot2').value='';say('homeStatus','');drawFile()
+});
+
+/* 소환사 검색 */
+let example='';
+api('/history/config').then(c=>{
+ example=c.example||'';
+ if(!c.enabled&&example){$('sample').hidden=false;say('homeStatus','실제 전적은 아직 연결되지 않았습니다.')}
+}).catch(()=>say('homeStatus','서버에 연결하지 못했습니다. 서버가 켜져 있는지 확인하세요.',true));
+document.querySelectorAll('[data-search]').forEach(f=>f.onsubmit=e=>{e.preventDefault();search(f.querySelector('input').value.trim())});
+$('sample').onclick=()=>search(example);
+function search(id){
+ state.riotId=id;state.matches=[];state.start=0;searchTurn++;
+ $('riot').value=$('riot2').value=id;
+ $('who').textContent=id;$('whoNote').textContent='';
+ $('rows').replaceChildren();$('totals').replaceChildren();$('gameList').hidden=$('more').hidden=true;
+ go('games');loadGames(searchTurn)
+}
+$('more').onclick=()=>loadGames(searchTurn);
+async function loadGames(turn){
+ $('more').disabled=true;say('gamesStatus','경기를 불러오고 있습니다…');
+ try{
+  const data=await api('/history',{riot_id:state.riotId,start:state.start});
+  if(turn!==searchTurn)return;
+  state.sample=data.sample;state.matches.push(...data.matches);state.start+=5;
+  $('whoNote').textContent=data.sample?'연습용으로 만든 예제 경기입니다.':'억울했던 판을 골라 주세요.';
+  for(const m of data.matches)$('rows').append(gameRow(m));
+  $('gameList').hidden=!state.matches.length;$('more').hidden=!data.more;
+  drawTotals();say('gamesStatus',state.matches.length?'':'최근 랭크 경기가 없습니다.')
+ }catch(e){if(turn===searchTurn)say('gamesStatus',e.message,true)}
+ finally{if(turn===searchTurn)$('more').disabled=false}
+}
+const resultOf=m=>m.win==null?'결과 미확인':m.win?'승리':'패배';
+const minutes=m=>m.duration==null?'시간 미확인':Math.round(m.duration/60)+'분';
+function gameRow(m){
+ // 연결할 곳: CS와 포지션은 /history 응답에 아직 없어 칸을 만들지 않았다.
+ const tr=el('tr'),champ=el('th',m.champion),game=el('td',minutes(m)),act=el('td');
+ champ.scope='row';champ.style.fontWeight=700;
+ game.append(el('span',[m.queue,m.date?new Date(m.date).toLocaleDateString('ko-KR'):''].filter(Boolean).join(', '),'note'));
+ const film=m.playback==='video',b=el('button',film?'영상으로 분석':'기록으로 분석','btn small'+(film?' main':''));
+ b.type='button';b.setAttribute('aria-label',m.champion+' '+resultOf(m)+' 경기 '+b.textContent);
+ b.onclick=()=>openMatch(m);act.append(b);
+ tr.append(el('td',resultOf(m),m.win==null?'':m.win?'win':'loss'),champ,el('td',m.kda.join(' / ')),game,act);
+ return tr
+}
+function drawTotals(){
+ const list=state.matches;$('totals').replaceChildren();if(!list.length)return;
+ const wins=list.filter(m=>m.win===true).length,losses=list.filter(m=>m.win===false).length;
+ const avg=i=>(list.reduce((s,m)=>s+m.kda[i],0)/list.length).toFixed(1);
+ const count=new Map();for(const m of list)count.set(m.champion,(count.get(m.champion)||0)+1);
+ const top=[...count].sort((a,b)=>b[1]-a[1])[0];
+ for(const [name,value] of [['불러온 '+list.length+'경기',wins+'승 '+losses+'패'],['평균 킬 / 데스 / 도움',[0,1,2].map(avg).join(' / ')],...(top[1]>1?[['많이 쓴 챔피언',top[0]+' '+top[1]+'경기']]:[])]){
+  const d=el('div',name,'note');d.append(el('strong',value));d.lastChild.style.color='var(--text)';$('totals').append(d)
+ }
+}
+
+/* 내 PC 영상: 이 탭에서만 재생하고 서버로 보내지 않는다. */
+let pickFor='home';
+$('pick').onclick=()=>{pickFor='home';$('file').click()};
+$('pickHere').onclick=()=>{pickFor='analysis';$('file').click()};
+$('file').onchange=()=>{const f=$('file').files[0];$('file').value='';if(f)takeFile(f)};
+function takeFile(f){
+ const ok=/\.(mp4|webm)$/i.test(f.name)&&f.size;
+ if(pickFor==='analysis'){
+  if(!ok){say('videoStatus','MP4 또는 WebM 파일을 선택하세요.',true);return}
+  playSource(f,0);return
+ }
+ state.file=ok?f:null;drawFile();
+ if(!ok)$('dropText').textContent='MP4 또는 WebM 파일만 넣을 수 있습니다. 다시 선택해 주세요.'
+}
+function drawFile(){
+ const f=state.file;
+ $('dropTitle').textContent=f?f.name:'내 경기 영상 넣기';
+ $('dropText').textContent=f?'영상을 골랐습니다. 이 PC에서만 재생하고 서버로 보내지 않습니다.':'MP4나 WebM 파일을 여기에 끌어 놓으세요. 직접 녹화한 내 경기여야 합니다.';
+ $('pick').textContent=f?'다시 선택':'영상 선택';$('useVideo').hidden=!f
+}
+// 영역 밖에 떨어뜨려도 브라우저가 영상 파일로 이동하지 않게 막는다.
+addEventListener('dragover',e=>e.preventDefault());addEventListener('drop',e=>e.preventDefault());
+$('drop').ondragover=()=>$('drop').classList.add('over');
+$('drop').ondragleave=()=>$('drop').classList.remove('over');
+$('drop').ondrop=e=>{$('drop').classList.remove('over');pickFor='home';if(e.dataTransfer.files[0])takeFile(e.dataTransfer.files[0])};
+$('useVideo').onclick=()=>{
+ // 연결할 곳: 영상만 넣은 경우의 자동 분석. 지금은 재생만 한다.
+ const f=state.file;viewTurn++;
+ setView({facts:[f.name],kicker:'내 영상',headline:'영상을 열었습니다',lead:'영상만으로 하는 자동 분석은 아직 연결되지 않았습니다. 지금은 재생만 할 수 있습니다.',scenes:[],back:'home'});
+ go('analysis');playSource(f,0)
+};
+function closeVideo(){
+ const v=$('movie');v.onloadedmetadata=v.onerror=null;v.pause();v.removeAttribute('src');v.load();v.hidden=true;
+ if(blobUrl)URL.revokeObjectURL(blobUrl);blobUrl='';
+ $('videoTools').hidden=true;$('noVideo').hidden=false;say('videoStatus','')
+}
+function playSource(source,offset){
+ closeVideo();const v=$('movie');
+ $('offset').value=offset;$('noVideo').hidden=true;v.hidden=false;
+ v.onloadedmetadata=()=>{$('videoTools').hidden=!state.view?.scenes.length};
+ v.onerror=()=>{closeVideo();say('videoStatus','재생할 수 없는 영상입니다. H.264 MP4 또는 WebM 파일을 선택하세요.',true)};
+ v.src=typeof source==='string'?source:(blobUrl=URL.createObjectURL(source))
+}
+function seek(ms){
+ const v=$('movie');if(v.hidden||v.readyState<1)return;
+ const t=ms/1000+$('offset').valueAsNumber;
+ if(!(t>=0&&t<v.duration)){say('videoStatus','이 시각은 영상 밖입니다. 영상 시차를 확인하세요.',true);return}
+ v.currentTime=t;say('videoStatus','경기 '+clock(ms)+' 장면으로 옮겼습니다.')
+}
+
+/* 분석 화면. view 하나로 예시와 실제 경기를 같은 틀에 그린다.
+   scene: {ms, seekMs, kind, name, title, what, us, them, alts:[{do,when,pro,con,evidence}], limit} */
+const kinds={fix:['내 잘못','var(--accent)'],good:['잘한 교전','var(--us)'],away:['내가 없던 교전','var(--away)'],check:['다시 볼 장면','var(--accent)']};
+function setView(view){
+ closeVideo();state.view=view;
+ $('back').href='#/'+(view.back||'games');$('back').textContent=view.back==='home'?'처음으로':view.back===''?'첫 화면으로':'경기 목록으로';
+ $('facts').replaceChildren(...view.facts.map(t=>el('span',t)));
+ $('kicker').textContent=view.kicker;$('headline').textContent=view.headline;say('lead',view.lead,view.failed);
+ $('noVideoText').textContent=view.videoText||'';$('noVideo').hidden=!!view.example;
+ $('clipText').textContent=view.example?'예시: 킬과 도움을 올린 6장면, 2분 13초':'이 경기의 하이라이트는 아직 연결되지 않았습니다.';
+ $('stage').querySelectorAll('.unit,svg').forEach(n=>n.remove());
+ $('stageTag').hidden=true;$('advice').hidden=true;$('advice').replaceChildren();
+ $('marks').replaceChildren();$('timeline').hidden=!view.scenes.length;
+ const key=view.scenes.findIndex(s=>s===view.key);
+ $('showKey').hidden=key<0;
+ if(key>=0){$('showKey').textContent=clock(view.key.ms)+' 장면 보기';$('showKey').onclick=()=>{pickScene(key);$('stage').scrollIntoView({block:'center',behavior:'smooth'})}}
+ const end=Math.max(view.durationMs||0,...view.scenes.map(s=>s.ms),1);
+ view.scenes.forEach((s,i)=>{
+  const b=el('button','','mark');b.type='button';b.style.left=s.ms/end*100+'%';b.style.setProperty('--dot',kinds[s.kind][1]);
+  b.setAttribute('aria-label',clock(s.ms)+' '+s.name+', '+kinds[s.kind][0]);b.append(el('i'),el('span',clock(s.ms)));b.onclick=()=>pickScene(i);$('marks').append(b)
+ });
+ $('legend').replaceChildren(...[...new Set(view.scenes.map(s=>s.kind))].map(k=>{const n=el('span'),d=el('span','● ');d.style.color=kinds[k][1];n.append(d,kinds[k][0]);return n}));
+ if(view.scenes.length)pickScene(Math.max(key,0),false)
+}
+function pickScene(i,move=true){
+ const s=state.view.scenes[i],box=$('advice');
+ [...$('marks').children].forEach((n,j)=>n.setAttribute('aria-pressed',String(i===j)));
+ if(state.view.example){drawUnits($('stage'),s.units);$('stageTag').textContent=clock(s.ms)+' '+s.name;$('stageTag').hidden=false}
+ const top=el('div'),h=el('h2',s.title);h.style.cssText='font-size:26px;line-height:1.35;font-weight:800';
+ const what=el('p',s.what,'soft');what.style.marginTop='10px';top.append(h,what);
+ const seen=el('div','','seen');seen.append(el('h3','그때 화면에 보인 것'));
+ if(s.us||s.them){
+  const sides=el('div','','sides');
+  for(const [name,value,color] of [['우리 팀',s.us,'--us'],['상대 팀',s.them,'--them']]){const d=el('div',name);d.style.color='var('+color+')';d.append(el('strong',value||'미확인'));sides.append(d)}
+  seen.append(sides)
+ }else seen.append(el('p','영상에서 읽은 인원과 체력은 아직 연결되지 않았습니다.','soft'));
+ const alts=el('div'),ah=el('h3','다른 선택지');ah.style.fontSize='18px';alts.append(ah);
+ for(const a of s.alts){
+  const d=el('div','','alt');d.append(el('strong',a.do));
+  for(const [name,value] of [['이럴 때',a.when],['좋은 점',a.pro],['부담',a.con]])if(value)d.append(el('p',name+': '+value,'soft'));
+  if(a.evidence)d.append(el('p','근거: '+a.evidence,'note'));alts.append(d)
+ }
+ if(!s.alts.length)alts.append(el('p','판단을 보류했습니다. 지금 가진 정보만으로는 다른 선택지를 말하기 어렵습니다.','soft'));
+ box.replaceChildren(top,seen,alts,el('p',s.limit,'note'));box.hidden=false;
+ if(move)seek(s.seekMs??s.ms)
+}
+
+/* 실제 경기: 서버가 준 복기 카드만 보여 준다. 잘함·못함은 여기서 지어내지 않는다. */
+async function openMatch(m){
+ const turn=++viewTurn,who=state.riotId,sample=state.sample;
+ const base={match:m,facts:[resultOf(m),m.queue,m.champion,minutes(m),...(sample?['예제 경기']:[])],durationMs:(m.duration||0)*1000,videoText:'이 경기에 연결된 영상이 없습니다. 직접 녹화한 영상을 고르면 장면과 함께 볼 수 있습니다.',scenes:[]};
+ setView({...base,kicker:'경기 복기',headline:'경기를 살펴보고 있습니다',lead:'잠시만 기다려 주세요.'});go('analysis');
+ try{
+  let data;
+  if(sample&&m.id==='fixture_001'){
+   const saved=await api('/matches',{match_id:m.id});
+   const run=await api('/matches/'+encodeURIComponent(saved.match_id)+'/analyses',{});
+   data=await api('/analyses/'+encodeURIComponent(run.run_id))
+  }else data=await api('/history/'+encodeURIComponent(m.id)+'/review',{riot_id:who});
+  if(turn!==viewTurn)return;
+  // 연결할 곳: us·them(화면에 보인 인원·체력), 장면 등급, 전체에서 고른 "바꿀 것 하나".
+  const scenes=[...data.coaching].sort((a,b)=>a.decision_ms-b.decision_ms).map(c=>({
+   ms:c.decision_ms,seekMs:c.review_start_ms,kind:'check',name:c.location,title:c.location,what:c.message,
+   alts:c.choices.map(a=>({do:a.title,when:a.conditions.join(' / '),pro:a.benefit,con:a.tradeoffs.join(' / '),evidence:a.evidence_ids.join(', ')})),
+   limit:'경기 기록을 바탕으로 한 복기입니다. 다른 선택의 결과는 확인할 수 없습니다.'}));
+  const key=scenes.find(s=>s.alts.length)||scenes[0];
+  setView({...base,scenes,key,kicker:'경기 복기',headline:scenes.length?'다시 볼 장면 '+scenes.length+'개를 찾았습니다':'다시 볼 장면을 찾지 못했습니다',lead:scenes.length?'시간 막대에서 장면을 고르면 그때 상황을 볼 수 있습니다.':'이 경기에는 복기할 기록이 없습니다.'});
+  state.recent=[{m,who,sample,count:scenes.length},...state.recent.filter(r=>r.m.id!==m.id)].slice(0,5)
+ }catch(e){if(turn===viewTurn)setView({...base,kicker:'경기 복기',headline:'분석을 불러오지 못했습니다',lead:e.message,failed:true})}
+ if(turn!==viewTurn||m.playback!=='video')return;
+ const url='/history/'+encodeURIComponent(m.id)+'/video';
+ try{
+  const r=await fetch(url,{method:'HEAD',cache:'no-store'});
+  // 기다리는 동안 사용자가 직접 고른 영상이 있으면 바꾸지 않는다.
+  if(turn!==viewTurn||!$('movie').hidden)return;
+  if(r.ok)playSource(url,Number(r.headers.get('X-Video-Offset-Ms'))/1000||0);else say('videoStatus','이 경기의 녹화본을 찾지 못했습니다.',true)
+ }catch{if(turn===viewTurn)say('videoStatus','녹화본을 불러오지 못했습니다.',true)}
+}
+function drawRecent(){
+ // 연결할 곳: 로그인 뒤에는 계정에 저장된 분석 목록. 지금은 이 탭에서 연 것만 보인다.
+ $('recent').replaceChildren(...state.recent.map(r=>{
+  const b=el('button','','recent row'),t=el('span');b.type='button';
+  const name=el('strong',r.m.champion+' '+resultOf(r.m));name.style.cssText='display:block;font-size:18px';
+  t.append(name,el('span',r.m.queue+', '+minutes(r.m)+', 다시 볼 장면 '+r.count+'개','note'));
+  const more=el('strong','다시 보기');more.style.color='var(--accent)';b.append(t,more);
+  b.onclick=()=>{if(state.riotId!==r.who){search(r.who)}state.sample=r.sample;openMatch(r.m)};return b
+ }));
+ if(!state.recent.length)$('recent').append(el('p','아직 본 분석이 없습니다. 위에서 경기를 골라 보세요.','note'))
+}
+
+/* 예시 분석: 아래 자료는 모두 지어낸 것이다. 실제 경기 화면에는 쓰지 않는다. */
+const U='var(--us)',T='var(--them)';
+const demoScenes=[
+ {ms:340000,kind:'good',name:'미드 교전',title:'상대 체력이 낮을 때 잘 들어갔습니다',what:'상대 미드의 체력이 줄어든 순간 정글과 함께 들어가 킬을 올렸습니다.',us:'2명, 체력 94%',them:'1명, 체력 33%',units:[[40,55,95,U],[48,64,93,U],[62,45,33,T]],alts:[{do:'킬 뒤 바로 미드 밀기',pro:'포탑 골드를 챙길 수 있음',con:'상대 정글 위치를 알아야 함'}]},
+ {ms:680000,kind:'away',name:'용 앞 교전',title:'이 교전은 내 화면 밖이었습니다',what:'용 앞에서 네 명이 싸우는 동안 미드에 있었습니다. 미니맵에는 보였습니다.',us:'2명, 체력 미확인',them:'2명, 체력 미확인',units:[[36,61,0,U],[45,54,0,U],[62,44,0,T],[69,56,0,T]],alts:[{do:'미드를 밀고 먼저 이동',pro:'인원을 3대2로 맞출 수 있음',con:'미드 미니언을 조금 놓침'},{do:'미드 포탑 압박',pro:'상대가 받아치기 어려움',con:'용을 내줄 수 있음'}]},
+ {ms:1085000,kind:'fix',name:'강가 교전',title:'아군 둘을 안 기다리고 먼저 들어갔습니다',what:'화면에는 우리 팀이 두 명뿐이었고, 미니맵의 가까운 아군은 아직 정글에 있었습니다.',us:'2명, 체력 85%',them:'3명, 체력 99%',units:[[34,63,84,U],[43,55,86,U],[60,43,100,T],[68,52,100,T],[73,35,97,T]],alts:[{do:'아군을 기다렸다가 함께 진입',pro:'인원을 맞추고 싸울 수 있음',con:'상대가 용을 먼저 칠 수 있음'},{do:'물러나서 미드 웨이브 정리',pro:'불리한 인원으로 싸우지 않음',con:'강가 시야를 잃음'}]},
+ {ms:1470000,kind:'good',name:'바론 싸움',title:'뒤쪽 딜러를 먼저 끊었습니다',what:'바론 앞에서 옆으로 돌아 들어가 상대 원거리 딜러를 먼저 잡았습니다.',us:'3명, 체력 96%',them:'3명, 체력 69%',units:[[31,59,97,U],[41,65,94,U],[67,31,97,U],[58,52,78,T],[67,48,47,T],[73,58,82,T]],alts:[{do:'정면에서 아군과 함께 진입',pro:'혼자 고립되지 않음',con:'딜러까지 닿기 어려움'}]},
+ {ms:1750000,kind:'fix',name:'바텀 교전',title:'귀환하지 않고 싸움을 이어 갔습니다',what:'체력이 절반 아래였지만 다음 교전까지 자리를 지켰습니다.',us:'3명, 체력 48%',them:'2명, 체력 85%',units:[[35,61,44,U],[44,54,48,U],[49,69,52,U],[65,46,86,T],[71,56,84,T]],alts:[{do:'웨이브를 밀고 귀환',pro:'체력과 아이템을 채움',con:'바텀 포탑을 잠시 비움'}]}
+].map(s=>({...s,limit:'체력은 화면에서 읽은 추정값입니다. 다른 선택의 결과는 확인할 수 없습니다.'}));
+function openExample(){
+ viewTurn++;
+ setView({example:true,back:'',facts:['승리','솔로 랭크','키아나, 미드','32분','지어낸 예시 경기'],kicker:'이 판의 판정',headline:'2대3인데 먼저 들어갔다. 이건 내 잘못',lead:'교전 5번 중 2번은 내 판단이 문제였습니다. 다음 판에는 아군이 도착한 뒤에 들어가세요.',durationMs:1920000,scenes:demoScenes,key:demoScenes[2]})
+}
+const ground='<svg viewBox="0 0 960 540" preserveAspectRatio="xMidYMid slice" role="img" aria-label="위에서 내려다본 교전 그림"><rect width="960" height="540" fill="#0f2a40"/><path d="M-20 420C180 330 300 380 470 270S760 120 990 90V230C800 250 700 330 560 400S200 500-20 560Z" fill="#1d5a78"/><path d="M0 0H330C300 90 190 130 0 150ZM960 540H640C690 440 820 410 960 390Z" fill="#0a1a2b"/></svg>';
+function drawUnits(box,units){
+ box.querySelectorAll('.unit,svg').forEach(n=>n.remove());box.insertAdjacentHTML('afterbegin',ground);
+ for(const [x,y,hp,color] of units){
+  const n=el('div','','unit'),bar=el('i'),fill=el('b');n.setAttribute('aria-hidden','true');
+  n.style.cssText='left:'+x+'%;top:'+y+'%;color:'+color;fill.style.width=hp+'%';bar.append(fill);
+  if(hp)n.append(bar);n.append(el('span'));box.firstElementChild.after(n)
+ }
+}
+drawUnits($('heroScene'),demoScenes[2].units);
+const hero=$('heroVideo'),calm=matchMedia('(prefers-reduced-motion: reduce)').matches;
+let heroPaused=calm;
+function playHero(){
+ if(hero.hidden)return;
+ if(heroPaused||$('landing').hidden)hero.pause();else hero.play().catch(()=>{});
+ $('heroStop').textContent=heroPaused?'배경 재생':'배경 멈추기'
+}
+hero.onloadeddata=()=>{hero.hidden=$('heroStop').hidden=false;$('heroScene').hidden=true;playHero()};
+if(hero.readyState>=2)hero.onloadeddata();
+$('heroStop').onclick=()=>{heroPaused=!heroPaused;playHero()};
+show();
+</script>
+</body>
+</html>
