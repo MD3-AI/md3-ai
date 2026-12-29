@@ -59,6 +59,9 @@ class RecentGame:
     map_id: int
     duration_s: int
     created_ms: int
+    champion_name: str | None = None  # 내 챔피언
+    win: bool | None = None
+    kda: tuple[int, int, int] | None = None
 
 
 def find_lockfile(env: dict[str, str] | None = None) -> Path | None:
@@ -134,16 +137,29 @@ class LcuClient:
         data = self.get(
             f"/lol-match-history/v1/products/lol/current-summoner/matches?begIndex=0&endIndex={n}"
         )
-        return [
-            RecentGame(
-                game_id=int(g["gameId"]),
-                game_mode=str(g.get("gameMode", "")),
-                map_id=int(g.get("mapId", 0)),
-                duration_s=int(g.get("gameDuration", 0)),
-                created_ms=int(g.get("gameCreation", 0)),
+        names = {
+            c["id"]: c.get("name")
+            for c in self.get("/lol-game-data/assets/v1/champion-summary.json")
+        }
+        out = []
+        for g in data["games"]["games"]:
+            # 이 목록의 participants 에는 본인 한 명만 들어 있다
+            me = (g.get("participants") or [{}])[0]
+            st = me.get("stats") or {}
+            kda = tuple(st.get(k) for k in ("kills", "deaths", "assists"))
+            out.append(
+                RecentGame(
+                    game_id=int(g["gameId"]),
+                    game_mode=str(g.get("gameMode", "")),
+                    map_id=int(g.get("mapId", 0)),
+                    duration_s=int(g.get("gameDuration", 0)),
+                    created_ms=int(g.get("gameCreation", 0)),
+                    champion_name=names.get(me.get("championId")),
+                    win=st.get("win"),
+                    kda=None if None in kda else kda,
+                )
             )
-            for g in data["games"]["games"]
-        ]
+        return out
 
     def participants(self, game_id: int) -> list[Participant]:
         me = self.my_puuid()

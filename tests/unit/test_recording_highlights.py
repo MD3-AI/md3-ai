@@ -6,10 +6,10 @@ import subprocess
 
 import pytest
 
+from chronos.recording.effects import INTRO, SWIPE, Scene, joins, plan, render, streaks
 from chronos.recording.highlights import (
     NamedKill,
     find_highlights,
-    make_video,
     pick_top,
     read_moments,
     timeline_objectives,
@@ -58,19 +58,36 @@ def test_read_events_and_timeline(tmp_path):
     assert timeline_objectives([{"events": events}, {}]) == [(7, "용")]
 
 
+def test_effect_times():
+    # 10초 안에 이어 잡으면 연속 킬, 끊기면 처음부터
+    words = [w for _, w in streaks([1000, 6000, 30_000, 31_000, 32_000])]
+    assert words == ["처치", "더블킬", "처치", "더블킬", "트리플킬"]
+    length, slow, beats = plan(Scene(0, 10_000, "", (2000, 5000)))
+    assert slow == pytest.approx((4.65, 5.45))  # 마지막 처치만 느리게
+    assert length == pytest.approx(10 + 0.8 / 0.4 - 0.8)
+    assert [b.at for b in beats] == pytest.approx([2.0, 4.65 + 0.35 / 0.4])
+    assert plan(Scene(0, 3000, ""))[0] == 3 and plan(Scene(0, 3000, ""))[2] == []
+    assert plan(Scene(0, 1000, "", (900,)))[1] is None  # 끝에 붙으면 늦추지 않음
+    assert joins([2, 5, 5]) == pytest.approx([2 - SWIPE, 7 - 2 * SWIPE])
+
+
 @pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="FFmpeg 없음")
 def test_cut_and_join_real_file(tmp_path):
     src = tmp_path / "video.mp4"
     subprocess.run(
         ["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=s=320x180:r=10:d=6",
          "-c:v", "libx264", str(src)], check=True)  # fmt: skip
-    spans = [(500, 1500, "0:01 · 킬"), (3000, 5000, "0:04 · 도움 1 : '용'")]
-    out = make_video(src, spans, tmp_path / "out", "ffmpeg")
+    scenes = [
+        Scene(200, 2600, "0:01 · 킬", (1400,)),
+        Scene(3000, 5000, "0:04 · 도움 1 : '용'"),
+    ]
+    out = render(src, scenes, tmp_path / "out", "ffmpeg")
     assert sorted(p.name for p in out.parent.iterdir()) == ["clip_01.mp4", "clip_02.mp4", "highlights.mp4"]  # fmt: skip
     import cv2
 
     cap = cv2.VideoCapture(str(out))
-    assert cap.get(cv2.CAP_PROP_FRAME_COUNT) == pytest.approx(90, abs=3)
+    length = INTRO + plan(scenes[0])[0] + 2.0 - 2 * SWIPE
+    assert cap.get(cv2.CAP_PROP_FRAME_COUNT) == pytest.approx(length * 30, abs=4)
     cap.release()
 
 

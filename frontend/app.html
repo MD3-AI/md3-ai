@@ -21,6 +21,7 @@
 *{box-sizing:border-box}
 [hidden]{display:none!important}
 body{margin:0;background:var(--bg);color:var(--text);font:16px/1.65 Pretendard,'Noto Sans KR','Malgun Gothic',sans-serif;word-break:keep-all;overflow-wrap:break-word}
+.screen{overflow-x:clip}
 h1,h2,h3,p{margin:0}
 h1{font-weight:800;line-height:1.25;letter-spacing:-.025em}
 h1:focus{outline:0}
@@ -82,7 +83,7 @@ footer{border-top:1px solid var(--line);padding:22px 0 32px;font-size:14px;color
 #login main{width:100%;max-width:420px;margin:auto;padding:48px 0;gap:28px}
 #login form{gap:18px}#login label{gap:8px;font-weight:700}
 /* 검색 */
-#home main{width:100%;max-width:920px;margin:0 auto;padding-top:clamp(28px,6vw,76px);gap:44px}
+#home main{width:100%;max-width:1000px;margin:0 auto;padding-top:clamp(28px,6vw,76px);gap:44px}
 #home h1{font-size:clamp(34px,4.4vw,54px);font-weight:900;font-style:italic}
 .search{display:flex;flex-wrap:wrap;gap:10px}
 .search .field{flex:999 1 320px;width:auto;min-width:0;height:64px;font-size:20px}
@@ -92,6 +93,40 @@ footer{border-top:1px solid var(--line);padding:22px 0 32px;font-size:14px;color
 #drop>div:first-child{flex:1 1 380px;min-width:0}
 #drop h2{font-size:22px;overflow-wrap:anywhere}
 .recent{width:100%;padding:18px 0;border:0;border-top:1px solid var(--line);background:none;text-align:left}
+/* 영상을 가져오는 세 가지 길 */
+.ways{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:16px}
+.ways a{display:flex;flex-direction:column;gap:8px;min-height:190px;padding:24px;border:1px solid var(--line);border-radius:6px;color:var(--text);text-decoration:none;transition:transform .2s,border-color .2s}
+.ways a:hover{transform:translateY(-4px);border-color:var(--accent);color:var(--text)}
+.ways a:nth-child(1){background:linear-gradient(150deg,#1b4f8f,#0a1930 75%)}
+.ways a:nth-child(2){background:linear-gradient(150deg,#5b3591,#120f2c 75%)}
+.ways a:nth-child(3){background:linear-gradient(150deg,#94691f,#1d1410 75%)}
+.ways strong{font-size:23px;line-height:1.3;font-weight:800}
+.ways span:last-child{margin-top:auto;color:var(--accent);font-weight:700}
+.page{width:100%;max-width:1000px;margin:0 auto;padding-top:clamp(28px,4vw,48px);gap:32px}
+.page h1{font-size:clamp(32px,4vw,48px);font-weight:900;font-style:italic}
+.box{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:22px 24px}
+.item{display:flex;flex-wrap:wrap;align-items:center;gap:8px 24px;padding:16px 0;border-top:1px solid var(--line)}
+.item>div:first-child{flex:1 1 300px;min-width:0}.item strong{font-size:18px}
+.steps{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:16px;margin:0;padding:0;list-style:none;counter-reset:n}
+.steps li{counter-increment:n;padding-top:14px;border-top:3px solid var(--line)}
+.steps li::before{content:counter(n);display:block;color:var(--accent);font-size:26px;font-weight:900;font-style:italic;line-height:1.2}
+.dot{display:inline-block;width:12px;height:12px;margin-right:10px;border-radius:50%;background:var(--away)}
+.dot.on{background:#4fd08a}.dot.rec{background:#ff5a4d;animation:blink 1.4s infinite}
+@keyframes blink{50%{opacity:.25}}
+#jobBar{position:fixed;z-index:5;left:50%;bottom:20px;transform:translateX(-50%);width:min(760px,calc(100vw - 32px));padding:14px 20px;background:#0f2442f5;border:1px solid var(--accent);border-radius:6px;box-shadow:0 12px 40px #000a}
+#jobBar strong{display:block}#jobBar>div:first-child{flex:1 1 260px;min-width:0}
+dialog{max-width:min(560px,calc(100vw - 32px));padding:28px;border:1px solid var(--accent);border-radius:6px;background:var(--panel);color:var(--text)}
+dialog::backdrop{background:#010a13d9}
+#theater{width:min(1180px,calc(100vw - 32px));max-width:none;padding:20px}
+#theater video{width:100%;max-height:72vh;background:#000}
+#theater[open]{animation:sweep .38s cubic-bezier(.2,.8,.2,1)}
+@keyframes sweep{from{transform:translateX(60vw);filter:blur(14px);opacity:0}}
+#sceneChips{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+#sceneChips [aria-pressed=true]{border-color:var(--accent);color:var(--accent)}
+/* 화면이 바뀔 때 새 화면이 옆에서 미끄러져 들어온다 */
+.screen.enter>main,.screen.enter>.cols,.screen.enter>section{animation:glide .42s cubic-bezier(.2,.8,.2,1)}
+@keyframes glide{from{transform:translateX(56px);filter:blur(6px);opacity:0}}
+@media(prefers-reduced-motion:reduce){*,::before,::after{animation:none!important;transition:none!important}}
 /* 경기 목록 */
 #games main{width:100%;max-width:1100px;margin:0 auto;padding-top:48px;gap:36px}
 #games h1{font-size:clamp(28px,4vw,40px);overflow-wrap:anywhere}
@@ -195,12 +230,48 @@ td .note{display:block}
    </form>
    <div class="group"><p class="status" id="homeStatus" role="status"></p><button class="btn small" id="sample" type="button" hidden>예제 계정으로 보기</button></div>
   </section>
-  <section class="row" id="drop">
-   <div><h2 id="dropTitle">내 경기 영상 넣기</h2><p class="soft" id="dropText">MP4나 WebM 파일을 여기에 끌어 놓으세요. 직접 녹화한 내 경기여야 합니다.</p></div>
-   <div class="group" style="gap:10px"><button class="btn" id="pick" type="button">영상 선택</button><button class="btn main" id="useVideo" type="button" hidden>영상 열기</button></div>
+  <section class="stack" style="gap:14px">
+   <h2 style="font-size:21px">영상으로 따져 보기</h2>
+   <div class="ways">
+    <a href="#/replay"><strong>끝난 경기<br>자동으로 가져오기</strong><span class="soft">롤 클라이언트에서 리플레이를 받아 녹화하고 분석까지 합니다.</span><span>경기 고르기</span></a>
+    <a href="#/videos"><strong>있는 영상<br>열기</strong><span class="soft">저장된 녹화를 고르거나 내 PC의 영상 파일을 넣습니다.</span><span>영상 고르기</span></a>
+    <a href="#/play"><strong>지금 한 판<br>하러 가기</strong><span class="soft">게임을 시작하면 알아서 녹화하고, 끝나면 분석을 준비합니다.</span><span>녹화 준비하기</span></a>
+   </div>
   </section>
   <section><h2 style="font-size:21px;margin-bottom:8px">최근에 본 분석</h2><div id="recent"></div></section>
-  <p class="note"><a href="/">기존 분석 도구 열기</a></p>
+  <div class="group note"><a href="/">기존 분석 도구 열기</a><button class="plain" id="quit" type="button" hidden>프로그램 끄기</button></div><p class="status" id="quitStatus" role="status"></p>
+ </main>
+</section>
+
+<section class="screen" id="replay" hidden>
+ <header class="row"><div class="group"><a class="brand" href="#/home">Chronos Coach</a><a class="link" href="#/home">처음으로</a></div><a class="link" href="#/" data-logout>로그아웃</a></header>
+ <main class="stack page">
+  <div><h1 tabindex="-1">끝난 경기 자동으로 가져오기</h1><p class="soft" style="margin-top:8px;font-size:17px">경기를 고르면 리플레이를 받아 녹화하고, 교전 판정과 하이라이트까지 이어서 만듭니다.</p></div>
+  <div class="box row" data-recorder></div>
+  <section id="clientGames" hidden><h2 style="font-size:21px;margin-bottom:8px">내 최근 경기</h2><div id="clientRows"></div></section>
+  <div class="box row" id="noRift" hidden><div style="flex:1 1 380px"><strong>녹화할 협곡 경기가 없습니다</strong><p class="soft" id="noRiftText"></p></div><a class="btn main" href="#/home">소환사 검색하기</a></div>
+  <p class="status" id="replayStatus" role="status"></p>
+ </main>
+</section>
+
+<section class="screen" id="videos" hidden>
+ <header class="row"><div class="group"><a class="brand" href="#/home">Chronos Coach</a><a class="link" href="#/home">처음으로</a></div><a class="link" href="#/" data-logout>로그아웃</a></header>
+ <main class="stack page">
+  <div><h1 tabindex="-1">있는 영상 열기</h1></div>
+  <section class="row" id="drop">
+   <div><h2 id="dropTitle">내 경기 영상 넣기</h2><p class="soft" id="dropText">MP4나 WebM 파일을 여기에 끌어 놓으세요. 직접 녹화한 내 경기여야 합니다.</p></div>
+   <div class="group" style="gap:10px"><button class="btn" id="pick" type="button">영상 선택</button><button class="btn" id="useVideo" type="button" hidden>영상만 보기</button><button class="btn main" id="matchVideo" type="button" hidden>어느 경기인지 고르기</button></div>
+  </section>
+  <section><h2 style="font-size:21px;margin-bottom:8px">저장된 녹화</h2><div id="savedRows"></div><p class="status" id="savedStatus" role="status"></p><button class="btn small" id="shortOnes" type="button" hidden></button></section>
+ </main>
+</section>
+
+<section class="screen" id="play" hidden>
+ <header class="row"><div class="group"><a class="brand" href="#/home">Chronos Coach</a><a class="link" href="#/home">처음으로</a></div><a class="link" href="#/" data-logout>로그아웃</a></header>
+ <main class="stack page">
+  <div><h1 tabindex="-1">지금 한 판 하러 가기</h1><p class="soft" style="margin-top:8px;font-size:17px">이 화면은 닫지 말고 두고, 평소처럼 게임을 하세요.</p></div>
+  <div class="box row" data-recorder></div>
+  <ol class="steps"><li><strong>게임을 시작합니다</strong><p class="soft">게임 화면이 뜨면 녹화가 저절로 켜집니다.</p></li><li><strong>게임을 끝냅니다</strong><p class="soft">녹화가 저절로 저장됩니다. 게임 창만 찍습니다.</p></li><li><strong>판정을 봅니다</strong><p class="soft">경기를 찾아 하이라이트를 만들고 알려 드립니다.</p></li></ol>
  </main>
 </section>
 
@@ -212,6 +283,7 @@ td .note{display:block}
  </header>
  <main class="stack">
   <section class="row" style="align-items:flex-end;gap:24px 48px"><div style="min-width:0"><h1 tabindex="-1" id="who"></h1><p class="soft" id="whoNote"></p></div><div class="totals" id="totals"></div></section>
+  <div class="box row" id="fileNote" hidden><p id="fileNoteText"></p><button class="btn small" id="dropFile" type="button">영상 빼기</button></div>
   <section id="gameList" hidden><h2 style="font-size:21px;margin-bottom:8px">최근 경기</h2>
    <div class="scroll"><table><thead><tr><th scope="col">결과</th><th scope="col">챔피언</th><th scope="col">킬 / 데스 / 도움</th><th scope="col">경기</th><th scope="col">분석</th></tr></thead><tbody id="rows"></tbody></table></div>
   </section>
@@ -230,19 +302,24 @@ td .note{display:block}
   <main class="stack">
    <div class="scene" id="stage">
     <video id="movie" controls playsinline preload="metadata" hidden></video>
-    <div id="noVideo"><p class="soft" id="noVideoText"></p><button class="btn" id="pickHere" type="button">내 PC 영상 선택</button></div>
+    <div id="noVideo"><p class="soft" id="noVideoText"></p><button class="btn main" id="recordHere" type="button" hidden>리플레이로 녹화하기</button><button class="btn" id="pickHere" type="button">내 PC 영상 선택</button></div>
     <div class="tag" id="stageTag" hidden></div>
    </div>
-   <div class="group" id="videoTools" hidden><label class="note">영상 시차(초) <input class="field" id="offset" type="number" step="0.1" value="0"></label><p class="note" style="flex:1 1 300px">영상이 경기보다 30초 먼저 시작하면 30을 넣으세요.</p></div>
+   <div class="group" id="videoTools" hidden><label class="note">영상 시차(초) <input class="field" id="offset" type="number" step="0.1" value="0"></label><form class="group" id="clockForm" style="gap:8px"><label class="note">또는 지금 영상에 보이는 게임 시계 <input class="field" id="clockNow" style="width:96px;height:44px" placeholder="12:34" pattern="[0-9]{1,2}:[0-5][0-9]" required autocomplete="off"></label><button class="btn small">맞추기</button></form></div>
    <p class="status" id="videoStatus" role="status"></p>
    <section id="timeline" aria-label="경기 타임라인" hidden><div id="marks"></div><div class="row" style="gap:10px 20px"><div class="legend" id="legend"></div><div class="group" style="gap:8px"><button class="btn small" id="allScenes" type="button" hidden></button><button class="btn small" id="prev" type="button">이전 교전</button><button class="btn small" id="next" type="button">다음 교전</button></div></div></section>
-   <section class="row" style="border-top:1px solid var(--line);padding-top:20px"><div><h2 style="font-size:19px">내 하이라이트</h2><p class="note" id="clipText"></p></div>
-    <!-- 연결할 곳: 하이라이트 재생. 경기별 하이라이트 주소가 생기면 버튼을 켠다. -->
-    <div class="group" style="gap:10px"><button class="btn small" type="button" disabled>이어서 보기</button><button class="btn small" type="button" disabled>장면 고르기</button></div></section>
+   <section class="row" style="border-top:1px solid var(--line);padding-top:20px"><div><h2 style="font-size:19px">하이라이트</h2><p class="note" id="clipText"></p></div>
+    <div class="group" style="gap:10px"><button class="btn small main" id="hlPlay" type="button" hidden>하이라이트 보기</button><button class="btn small" id="hlMake" type="button" hidden></button></div></section>
   </main>
   <aside class="stack" id="advice" aria-live="polite" hidden></aside>
  </div>
 </section>
+
+<div id="jobBar" class="row" role="status" hidden><div><strong id="jobTitle"></strong><span class="note" id="jobStep"></span></div><div class="group" style="gap:8px"><button class="btn small main" id="jobOpen" type="button" hidden>판정 보기</button><button class="btn small" id="jobClose" type="button" hidden>닫기</button></div></div>
+
+<dialog id="ask" aria-labelledby="askTitle"><h2 id="askTitle" style="font-size:24px;margin-bottom:10px"></h2><p class="soft" id="askText"></p><form method="dialog" class="group" style="gap:10px;margin-top:22px"><button class="btn main" value="yes">녹화 시작</button><button class="btn" value="no">취소</button></form></dialog>
+
+<dialog id="theater" aria-label="하이라이트"><div class="row" style="margin-bottom:12px"><strong id="theaterTitle" style="font-size:20px"></strong><form method="dialog"><button class="btn small">닫기</button></form></div><video id="reel" controls playsinline></video><div id="sceneChips"></div></dialog>
 
 <input type="file" id="file" accept=".mp4,.webm,video/mp4,video/webm" hidden>
 
@@ -260,21 +337,24 @@ async function api(path,body){
 }
 
 /* 지금 보고 있는 것. 새로 고치면 사라지고 브라우저에 저장하지 않는다. */
-const state={riotId:'',sample:false,matches:[],start:0,file:null,view:null,recent:[]};
+const state={riotId:'',sample:false,matches:[],start:0,file:null,view:null,recent:[],saved:new Map()};
 let searchTurn=0, viewTurn=0, blobUrl='';
 
 /* 화면 이동: 주소의 # 뒤만 바뀐다. 소환사 이름은 주소에 남기지 않는다. */
-const screens={'':'landing',login:'login',home:'home',games:'games',analysis:'analysis',example:'analysis'};
-const titles={landing:'Chronos Coach',login:'로그인',home:'경기 고르기',games:'경기 목록',analysis:'경기 분석'};
+const screens={'':'landing',login:'login',home:'home',games:'games',analysis:'analysis',example:'analysis',replay:'replay',videos:'videos',play:'play'};
+const titles={landing:'Chronos Coach',login:'로그인',home:'경기 고르기',games:'경기 목록',analysis:'경기 분석',replay:'자동으로 가져오기',videos:'있는 영상 열기',play:'직접 한 판'};
 function show(){
  const key=location.hash.replace(/^#\/?/,'');
  if(!(key in screens)||(key==='games'&&!state.riotId)||(key==='analysis'&&!state.view)){location.replace('#/home');return}
  const name=screens[key];
  $('movie').pause();
- for(const id of new Set(Object.values(screens)))$(id).hidden=id!==name;
+ for(const id of new Set(Object.values(screens))){$(id).hidden=id!==name;$(id).classList.toggle('enter',id===name)}
  if(key==='example')openExample();
  else if(key==='analysis'&&state.view.example){location.replace('#/home');return}
  if(name==='home')drawRecent();
+ if(name==='videos')loadSaved();
+ if(name==='replay')clientLoaded=false;
+ watchStudio();
  playHero();
  document.title=name==='landing'?titles[name]:titles[name]+' · Chronos Coach';
  scrollTo(0,0);
@@ -288,7 +368,7 @@ $('loginForm').onsubmit=e=>{e.preventDefault();e.target.reset();go('home')};
 document.querySelectorAll('[data-later]').forEach(b=>b.onclick=()=>say('loginStatus',b.dataset.later+' 기능은 준비 중입니다.'));
 document.querySelectorAll('[data-logout]').forEach(a=>a.onclick=()=>{
  searchTurn++;viewTurn++;closeVideo();
- Object.assign(state,{riotId:'',sample:false,matches:[],start:0,file:null,view:null,recent:[]});
+ clearTimeout(studioTimer);Object.assign(state,{riotId:'',sample:false,matches:[],start:0,file:null,view:null,recent:[]});
  $('riot').value=$('riot2').value='';say('homeStatus','');drawFile()
 });
 
@@ -313,6 +393,8 @@ let goal=PAGE,hasMore=false,retry=0;
 $('more').onclick=()=>{goal=state.matches.length+PAGE;loadGames(searchTurn)};
 async function loadGames(turn){
  clearTimeout(retry);retry=0;hasMore=false;$('more').disabled=true;
+ if(!state.start)await loadSaved();
+ if(turn!==searchTurn)return;
  try{
   do{
    say('gamesStatus',state.matches.length?state.matches.length+'경기를 불러왔고, 이전 경기를 더 찾고 있습니다…':'경기를 불러오고 있습니다…');
@@ -322,7 +404,7 @@ async function loadGames(turn){
    // 불러오는 사이 새 경기가 끝나면 목록이 밀려 같은 경기가 또 올 수 있다
    const fresh=data.matches.filter(m=>!state.matches.some(x=>x.id===m.id));
    state.matches.push(...fresh);for(const m of fresh)$('rows').append(gameRow(m));
-   $('whoNote').textContent=data.sample?'연습용으로 만든 예제 경기입니다.':'억울했던 판을 골라 주세요.';
+   $('whoNote').textContent=data.sample?'연습용으로 만든 예제 경기입니다.':'따져 볼 판을 골라 주세요.';
    $('gameList').hidden=!state.matches.length;$('more').hidden=!hasMore;drawTotals()
   }while(hasMore&&state.matches.length<goal);
   say('gamesStatus',!state.matches.length?'최근 랭크 경기가 없습니다.':hasMore?'':state.sample?'':'조회할 수 있는 랭크 경기 '+state.matches.length+'개를 모두 불러왔습니다.')
@@ -345,7 +427,7 @@ function gameRow(m){
  const tr=el('tr'),champ=el('th',nameOf(m)),game=el('td',minutes(m)),act=el('td');
  champ.scope='row';champ.style.fontWeight=700;
  game.append(el('span',[m.queue,m.date?new Date(m.date).toLocaleDateString('ko-KR'):''].filter(Boolean).join(', '),'note'));
- const film=m.playback==='video',b=el('button',film?'영상으로 분석':'기록으로 분석','btn small'+(film?' main':''));
+ const film=m.playback==='video'||state.saved.has(m.id)||!!state.file,b=el('button',film?'영상으로 분석':'기록으로 분석','btn small'+(film?' main':''));
  b.type='button';b.setAttribute('aria-label',nameOf(m)+' '+resultOf(m)+' 경기 '+b.textContent);
  b.onclick=()=>openMatch(m);act.append(b);
  tr.append(el('td',resultOf(m),m.win==null?'':m.win?'win':'loss'),champ,el('td',m.kda.join(' / ')),game,act);
@@ -363,8 +445,8 @@ function drawTotals(){
 }
 
 /* 내 PC 영상: 이 탭에서만 재생하고 서버로 보내지 않는다. */
-let pickFor='home';
-$('pick').onclick=()=>{pickFor='home';$('file').click()};
+let pickFor='videos';
+$('pick').onclick=()=>{pickFor='videos';$('file').click()};
 $('pickHere').onclick=()=>{pickFor='analysis';$('file').click()};
 $('file').onchange=()=>{const f=$('file').files[0];$('file').value='';if(f)takeFile(f)};
 function takeFile(f){
@@ -380,17 +462,25 @@ function drawFile(){
  const f=state.file;
  $('dropTitle').textContent=f?f.name:'내 경기 영상 넣기';
  $('dropText').textContent=f?'영상을 골랐습니다. 이 PC에서만 재생하고 서버로 보내지 않습니다.':'MP4나 WebM 파일을 여기에 끌어 놓으세요. 직접 녹화한 내 경기여야 합니다.';
- $('pick').textContent=f?'다시 선택':'영상 선택';$('useVideo').hidden=!f
+ $('pick').textContent=f?'다시 선택':'영상 선택';$('useVideo').hidden=$('matchVideo').hidden=!f;
+ $('fileNote').hidden=!f;if(f)$('fileNoteText').textContent='고른 영상: '+f.name+'. 경기를 누르면 이 영상과 함께 엽니다.'
 }
+$('matchVideo').onclick=()=>go(state.riotId?'games':'home');
+$('dropFile').onclick=()=>{state.file=null;drawFile()};
+$('clockForm').onsubmit=e=>{
+ // 영상에 보이는 게임 시계를 적으면 시차를 대신 계산한다
+ e.preventDefault();const [m,sec]=$('clockNow').value.split(':').map(Number);
+ $('offset').value=($('movie').currentTime-m*60-sec).toFixed(1);say('videoStatus','영상과 경기 시각을 맞췄습니다. 이제 교전을 누르면 그 장면으로 갑니다.')
+};
 // 영역 밖에 떨어뜨려도 브라우저가 영상 파일로 이동하지 않게 막는다.
 addEventListener('dragover',e=>e.preventDefault());addEventListener('drop',e=>e.preventDefault());
 $('drop').ondragover=()=>$('drop').classList.add('over');
 $('drop').ondragleave=()=>$('drop').classList.remove('over');
-$('drop').ondrop=e=>{$('drop').classList.remove('over');pickFor='home';if(e.dataTransfer.files[0])takeFile(e.dataTransfer.files[0])};
+$('drop').ondrop=e=>{$('drop').classList.remove('over');pickFor='videos';if(e.dataTransfer.files[0])takeFile(e.dataTransfer.files[0])};
 $('useVideo').onclick=()=>{
  // 연결할 곳: 영상만 넣은 경우의 자동 분석. 지금은 재생만 한다.
  const f=state.file;viewTurn++;
- setView({facts:[f.name],kicker:'내 영상',headline:'영상을 열었습니다',lead:'영상만으로 하는 자동 분석은 아직 연결되지 않았습니다. 지금은 재생만 할 수 있습니다.',scenes:[],back:'home'});
+ setView({facts:[f.name],kicker:'내 영상',headline:'영상을 열었습니다',lead:'영상만으로 하는 자동 분석은 아직 연결되지 않았습니다. 지금은 재생만 할 수 있습니다.',scenes:[],back:'videos'});
  go('analysis');playSource(f,0)
 };
 function closeVideo(){
@@ -415,14 +505,14 @@ function seek(ms){
 /* 분석 화면. view 하나로 예시와 실제 경기를 같은 틀에 그린다.
    scene: {ms, seekMs, kind, name, title, what, us, them, alts:[{do,when,pro,con,evidence}], limit} */
 const kinds={fix:['내 잘못','var(--accent)'],good:['잘한 교전','var(--us)'],away:['내가 없던 교전','var(--away)'],check:['다시 볼 장면','var(--accent)'],
- win:['우리 팀이 이득 본 교전','var(--us)'],lose:['우리 팀이 손해 본 교전','var(--accent)'],even:['주고받은 교전','var(--away)']};
+ win:['이득 본 교전','var(--us)'],lose:['손해 본 교전','var(--accent)'],even:['주고받은 교전','var(--away)']};
 function setView(view){
  closeVideo();state.view=view;
- $('back').href='#/'+(view.back||'games');$('back').textContent=view.back==='home'?'처음으로':view.back===''?'첫 화면으로':'경기 목록으로';
+ $('back').href='#/'+(view.back||'games');$('back').textContent=view.back==='home'?'처음으로':view.back==='videos'?'영상 목록으로':view.back===''?'첫 화면으로':'경기 목록으로';
  $('facts').replaceChildren(...view.facts.map(t=>el('span',t)));
  $('kicker').textContent=view.kicker;$('headline').textContent=view.headline;say('lead',view.lead,view.failed);
- $('noVideoText').textContent=view.videoText||'';$('noVideo').hidden=!!view.example;
- $('clipText').textContent=view.example?'예시: 킬과 도움을 올린 6장면, 2분 13초':'이 경기의 하이라이트는 아직 연결되지 않았습니다.';
+ $('noVideoText').textContent=view.videoText||'';$('noVideo').hidden=!!view.example;drawRecordHere();
+ drawHighlights();
  $('stage').querySelectorAll('.unit,svg').forEach(n=>n.remove());
  $('stageTag').hidden=true;$('advice').hidden=true;$('advice').replaceChildren();
  $('marks').replaceChildren();$('timeline').hidden=!view.scenes.length;
@@ -459,7 +549,7 @@ function pickScene(i,move=true){
  const seen=el('div','','seen');seen.append(el('h3',s.seenTitle||'그때 화면에 보인 것'));
  if(s.us||s.them){
   const sides=el('div','','sides');
-  for(const [name,value,color] of [['우리 팀',s.us,'--us'],['상대 팀',s.them,'--them']]){const d=el('div',name);d.style.color='var('+color+')';d.append(el('strong',value||'미확인'));sides.append(d)}
+  for(const [name,value,color] of [[s.usName||'우리 팀',s.us,'--us'],['상대 팀',s.them,'--them']]){const d=el('div',name);d.style.color='var('+color+')';d.append(el('strong',value||'미확인'));sides.append(d)}
   seen.append(sides)
  }else seen.append(el('p','영상에서 읽은 인원과 체력은 아직 연결되지 않았습니다.','soft'));
  const alts=el('div'),ah=el('h3',s.altsTitle||'다른 선택지');ah.style.fontSize='18px';alts.append(ah);
@@ -481,17 +571,17 @@ const adviceNames={skill:'스킬 사용',map:'미아핑·합류',good:'잘한 �
 const gradeKinds={good:'win',bad:'lose',even:'even'};
 function fightView(data,champion){
  const me=data.champions[champion.toLowerCase()]||champion,side=data.teams.red.includes(me)?'red':data.teams.blue.includes(me)?'blue':null;
- if(!side)throw Error('이 경기에서 내 챔피언을 찾지 못했습니다.');
+ if(!side)throw Error('이 경기에서 검색한 소환사의 챔피언을 찾지 못했습니다.');
  const other=side==='blue'?'red':'blue';
  const scenes=data.fights.map(f=>{
   const v=f[side],joined=f.members[side].includes(me);
   // 'check'는 영상으로 확인하라는 항목이라 장면 영상이 연결된 뒤에 보여 준다.
-  const tips=v.advice.filter(a=>a.kind!=='check').map(a=>({mine:a.who.split(', ').includes(me),good:a.kind==='good',do:a.do,record:a.when,tag:(a.who.split(', ').includes(me)?'나 ('+me+')':a.who)+', '+(adviceNames[a.kind]||'조언')}));
+  const tips=v.advice.filter(a=>a.kind!=='check').map(a=>({mine:a.who.split(', ').includes(me),good:a.kind==='good',do:a.do,record:a.when,tag:a.who+', '+(adviceNames[a.kind]||'조언')}));
   tips.sort((a,b)=>b.mine-a.mine);
   return {ms:f.start_ms,seekMs:Math.max(0,f.start_ms-15000),kind:gradeKinds[v.grade]||'even',name:f.place+' 교전',weight:f.weight,joined,
    forMe:tips.some(t=>t.mine&&!t.good),title:v.title,
-   what:clock(f.start_ms)+' '+f.place+'. '+(joined?'나도 이 교전에 있었습니다.':'이 교전 기록에 나는 없습니다.'),
-   seenTitle:'교전에 낀 인원 (끝난 뒤 기록)',us:f.members[side].length+'명',them:f.members[other].length+'명',
+   what:clock(f.start_ms)+' '+f.place+'. '+(joined?me+'도 이 교전에 있었습니다.':'이 교전에 '+me+'의 기록은 없습니다.'),
+   seenTitle:'교전에 낀 인원 (끝난 뒤 기록)',usName:me+' 팀',us:f.members[side].length+'명',them:f.members[other].length+'명',
    altsTitle:'짚어 볼 점',alts:tips,noAlts:'기록에서 따로 짚을 점을 찾지 못했습니다.',
    limit:'경기 기록으로 낸 팀 단위 추정이며 기준은 검수 전입니다. 누가 먼저 싸움을 걸었는지와 그때 시야는 기록에 없어서, 누구 잘못인지는 아직 가리지 않습니다.'}
  });
@@ -502,7 +592,7 @@ function fightView(data,champion){
  if(key&&!top.includes(key))top[top.length-1]=key;
  top.sort((a,b)=>a.ms-b.ms);
  return {scenes:top,top,every:scenes.length>8?scenes:null,key,kicker:'이 판의 교전 판정',
-  headline:!scenes.length?'교전 기록이 없습니다':lost.length?'교전 '+scenes.length+'번 중 '+lost.length+'번 손해 봤습니다':'손해 본 교전이 없습니다',
+  headline:!scenes.length?'교전 기록이 없습니다':lost.length?me+' 팀, 교전 '+scenes.length+'번 중 '+lost.length+'번 손해 봤습니다':'손해 본 교전이 없습니다',
   lead:!key?'이 경기에는 판정할 교전이 없습니다.':lost.length?clock(key.ms)+' '+key.name+'부터 보세요. '+key.title+'입니다.':'가장 컸던 교전은 '+clock(key.ms)+' '+key.name+'입니다.'}
 }
 
@@ -544,6 +634,14 @@ async function openMatch(m){
 }
 function remember(m,who,sample,summary){state.recent=[{m,who,sample,summary},...state.recent.filter(r=>r.m.id!==m.id)].slice(0,5)}
 async function openRecording(m,turn){
+ if(turn!==viewTurn)return;
+ if(state.file){playSource(state.file,0);say('videoStatus','영상에 보이는 게임 시계를 적으면 교전 장면으로 바로 갈 수 있습니다.');return}
+ if(state.saved.has(m.id)){
+  try{
+   const rec=await api('/studio/recordings/'+state.saved.get(m.id));
+   if(turn===viewTurn&&$('movie').hidden)attach(rec);return
+  }catch{}
+ }
  if(turn!==viewTurn||m.playback!=='video')return;
  const url='/history/'+encodeURIComponent(m.id)+'/video';
  try{
@@ -564,6 +662,154 @@ function drawRecent(){
  }));
  if(!state.recent.length)$('recent').append(el('p','아직 본 분석이 없습니다. 위에서 경기를 골라 보세요.','note'))
 }
+
+/* 영상을 가져오는 세 가지 길. 녹화는 Windows의 녹화 프로그램이 하고, 서버(/studio)가 대신 말을 전한다. */
+async function act(path,body={}){
+ const r=await fetch('/studio'+path,{method:'POST',headers:{'Content-Type':'application/json','X-Chronos-Studio':'1'},body:JSON.stringify(body)});
+ const data=await r.json().catch(()=>({}));
+ if(!r.ok)throw Error(typeof data.detail==='string'?data.detail:'요청을 처리하지 못했습니다.');
+ return data
+}
+const working=j=>!!j&&(j.phase==='record'||j.phase==='highlight');
+let studio=null,studioTimer=0,clientLoaded=false,closedJob=0,starting=0,shortShown=false;
+async function watchStudio(){
+ clearTimeout(studioTimer);
+ if(!$('landing').hidden||!$('login').hidden){$('jobBar').hidden=true;return}
+ try{studio=await api('/studio/status')}catch{studio={ready:false,message:'앱 서버에 연결하지 못했습니다.',can_start:false,job:null}}
+ drawRecorder();drawJob();drawRecordHere();
+ if(!$('replay').hidden&&studio.ready&&!clientLoaded)loadClientGames();
+ clearTimeout(studioTimer);
+ const waiting=!$('replay').hidden||!$('play').hidden;
+ studioTimer=setTimeout(watchStudio,working(studio.job)||waiting?3000:15000)
+}
+function drawRecorder(){
+ $('quit').hidden=!studio.can_quit;
+ for(const box of document.querySelectorAll('[data-recorder]')){
+  if(box.closest('.screen').hidden)continue;
+  const text=el('div'),dot=el('span','','dot'),title=el('strong'),note=el('p','','soft');text.style.flex='1 1 380px';text.append(dot,title,note);
+  const parts=[text];
+  if(studio.ready&&studio.recording){dot.classList.add('rec');title.textContent='녹화하고 있습니다 '+clock(studio.elapsed_s*1000);note.textContent='게임이 끝나면 저절로 저장합니다.'}
+  else if(studio.ready&&working(studio.job)){dot.classList.add('rec');title.textContent=jobTitle(studio.job);note.textContent=studio.job.step}
+  else if(studio.ready){
+   dot.classList.add('on');title.textContent='녹화 준비가 됐습니다';
+   note.textContent=box.closest('#play')?(studio.auto?'이제 게임을 시작하세요.':'자동 녹화가 꺼져 있습니다. 녹화 관제 설정에서 켜 주세요.'):'롤 클라이언트를 켜고 로그인해 두세요.'
+  }else if(Date.now()<starting){dot.classList.add('on');title.textContent='녹화 프로그램을 켜고 있습니다';note.textContent='처음에는 몇 분 걸릴 수 있습니다.'}
+  else{
+   title.textContent=studio.message;
+   note.textContent=studio.can_start?'켜면 이 화면에서 바로 쓸 수 있습니다.':'녹화는 Windows에서만 됩니다. scripts\\windows\\start_app.bat을 더블클릭해 앱을 켜 주세요.';
+   if(studio.can_start){const b=el('button','녹화 프로그램 켜기','btn main');b.type='button';b.onclick=async()=>{b.disabled=true;try{await act('/recorder');starting=Date.now()+180000}catch(e){studio.message=e.message}watchStudio()};parts.push(b)}
+  }
+  box.replaceChildren(...parts)
+ }
+}
+const jobTitle=j=>j.phase==='record'?'리플레이를 녹화하고 있습니다':j.phase==='highlight'?'하이라이트를 만들고 있습니다':j.phase==='failed'?'끝내지 못했습니다':j.highlights===false?'녹화를 저장했습니다. 하이라이트로 만들 장면은 없었습니다':'판정과 하이라이트가 준비됐습니다';
+function drawJob(){
+ const j=studio.job;$('jobBar').hidden=!j||j.started_at===closedJob;if(!j)return;
+ const busy=working(j);
+ $('jobTitle').textContent=jobTitle(j);
+ $('jobStep').textContent=j.phase==='failed'?j.error:busy?(j.step||'준비 중')+' · '+clock((Date.now()/1000-j.started_at)*1000)+' 지남':'';
+ // 지금 보고 있는 녹화의 하이라이트가 완성되면 버튼을 바로 바꾼다
+ const v=state.view;
+ if(j.phase==='done'&&v?.rec?.id===j.session_id&&v.rec.seen!==j.started_at){
+  v.rec.seen=j.started_at;api('/studio/recordings/'+j.session_id).then(x=>{v.rec.highlights=x.highlights;if(state.view===v)drawHighlights()}).catch(()=>{})
+ }
+ $('jobOpen').hidden=busy||!j.session_id;$('jobClose').hidden=busy;
+ $('jobOpen').onclick=()=>{closedJob=j.started_at;$('jobBar').hidden=true;openSaved(j.session_id)};
+ $('jobClose').onclick=()=>{closedJob=j.started_at;$('jobBar').hidden=true}
+}
+const replayStates={watch:'리플레이 받아 둠',download:'리플레이를 자동으로 받습니다',downloading:'리플레이를 받는 중',incompatible:'이전 패치라 열 수 없음',missingOrExpired:'리플레이 기간이 지남',lost:'리플레이가 없음'};
+const when=t=>t?new Date(t).toLocaleString('ko-KR',{month:'long',day:'numeric',hour:'numeric',minute:'2-digit'}):'';
+async function loadClientGames(){
+ clientLoaded=true;say('replayStatus','롤 클라이언트에서 경기를 불러오고 있습니다…');
+ try{
+  const all=await api('/studio/games'),list=all.filter(g=>g.rift);
+  $('clientRows').replaceChildren(...list.map(g=>{
+   const row=el('div','','item'),text=el('div'),name=el('strong',g.champion_name||'챔피언 미확인'),b=el('button','','btn small');b.type='button';
+   const result=el('span',g.win==null?'':g.win?' 승리':' 패배',g.win?'win':'loss');
+   text.append(name,result,el('p',[g.kda&&g.kda.join(' / '),Math.round(g.duration_s/60)+'분',when(g.created_ms)].filter(Boolean).join(' · '),'note'));
+   const can=['watch','download','downloading','unknown'].includes(g.replay_state);
+   if(g.recording){b.textContent='판정 보기';b.classList.add('main');b.onclick=()=>openSaved(g.recording)}
+   else{b.textContent='녹화하고 분석하기';b.disabled=!can;b.onclick=()=>askRecord(g)}
+   b.setAttribute('aria-label',(g.champion_name||'')+' '+when(g.created_ms)+' '+b.textContent);
+   row.append(text,el('span',g.recording?'녹화 있음':replayStates[g.replay_state]||'리플레이를 확인하고 녹화합니다','note'),b);return row
+  }));
+  $('clientGames').hidden=!list.length;$('noRift').hidden=!!list.length;say('replayStatus','');
+  $('noRiftText').textContent=(all.length?'롤 클라이언트의 최근 '+all.length+'경기가 모두 칼바람 나락 같은 다른 맵입니다.':'롤 클라이언트에 최근 경기가 없습니다.')+' 소환사를 검색해 랭크 경기를 고르면 거기서 바로 녹화할 수 있습니다.'
+ }catch(e){$('clientGames').hidden=true;say('replayStatus',e.message,true);setTimeout(()=>{clientLoaded=false},8000)}
+}
+function drawRecordHere(){
+ // 검색으로 찾은 경기도 롤 클라이언트가 리플레이를 받을 수 있다. 이때는 그 챔피언을 따라간다
+ const m=state.view?.match,game=/^KR_(\d+)$/.exec(m?.id||''),b=$('recordHere');
+ b.hidden=!game||state.sample||!studio?.ready||studio.recording||working(studio.job);
+ if(game)b.onclick=()=>askRecord({game_id:Number(game[1]),duration_s:m.duration||0,champion_name:nameOf(m),champion:m.champion})
+}
+function askRecord(g){
+ const box=$('replay').hidden?'videoStatus':'replayStatus';
+ const d=$('ask');$('askTitle').textContent=(g.champion_name||'이')+' 경기를 녹화할까요?';
+ $('askText').textContent='약 '+Math.ceil(g.duration_s/60+3)+'분 동안 롤 리플레이가 재생됩니다. 그동안 롤 창을 닫거나 가리지 말고, 다른 게임은 하지 마세요. 끝나면 저절로 닫히고 하이라이트까지 만듭니다.';
+ d.returnValue='';d.onclose=async()=>{
+  if(d.returnValue!=='yes')return;
+  try{await act('/replay',{game_id:g.game_id,champion:g.champion||null});say(box,'')}catch(e){say(box,e.message,true)}
+  watchStudio()
+ };d.showModal()
+}
+async function loadSaved(){
+ try{
+  const {items}=await api('/studio/recordings');
+  state.saved=new Map([...items].reverse().filter(x=>x.match_id&&x.complete&&x.duration_s>=180).map(x=>[x.match_id,x.id]));
+  const long=items.filter(x=>x.duration_s>=180),short=items.length-long.length;
+  $('savedRows').replaceChildren(...(shortShown?items:long).map(x=>{
+   const row=el('div','','item'),text=el('div'),b=el('button','열기','btn small main');b.type='button';
+   text.append(el('strong',x.champion||(x.kind==='replay'?'리플레이 녹화':'직접 한 게임')),el('p',[x.kind==='replay'?'리플레이':'직접 플레이',clock(x.duration_s*1000),when(x.started_at),x.complete?'':'중간에 멈춤'].filter(Boolean).join(' · '),'note'));
+   b.setAttribute('aria-label',when(x.started_at)+' 녹화 열기');b.onclick=()=>openSaved(x.id);
+   row.append(text,el('span',x.highlights?'하이라이트 '+x.highlights.clips.length+'장면':'','note'),b);return row
+  }));
+  $('shortOnes').hidden=!short;$('shortOnes').textContent=shortShown?'짧은 녹화 숨기기':'3분보다 짧은 녹화 '+short+'개 보기';
+  say('savedStatus',items.length?'':'저장된 녹화가 없습니다.')
+ }catch(e){say('savedStatus',e.message,true)}
+}
+$('shortOnes').onclick=()=>{shortShown=!shortShown;loadSaved()};
+function attach(rec){
+ state.view.rec=rec;playSource('/studio/recordings/'+rec.id+'/video',((rec.offset_ms||0)/1000).toFixed(1));drawHighlights();
+ if(rec.offset_ms==null&&state.view.scenes.length)say('videoStatus','영상과 경기 시각을 맞추지 못했습니다. 아래에 게임 시계를 적어 주세요.',true)
+}
+async function openSaved(id){
+ const turn=++viewTurn;let rec;
+ const view={facts:['저장된 녹화'],back:'videos',scenes:[],kicker:'내 영상',headline:'영상을 여는 중입니다',lead:'경기 기록을 찾고 있습니다.'};
+ setView(view);go('analysis');
+ try{rec=await api('/studio/recordings/'+id)}catch(e){if(turn===viewTurn)setView({...view,headline:'영상을 열지 못했습니다',lead:e.message,failed:true});return}
+ if(turn!==viewTurn)return;
+ const base={...view,facts:[rec.kind==='replay'?'리플레이 녹화':'직접 플레이',rec.champion,Math.round(rec.duration_s/60)+'분'].filter(Boolean),durationMs:rec.duration_s*1000,headline:'영상을 열었습니다'};
+ let found={lead:'어느 경기인지 찾지 못해 영상만 엽니다. 롤 클라이언트를 켜 두면 자동으로 찾습니다.'};
+ if(rec.match_id&&rec.champion)try{found=fightView(await api('/matches/'+encodeURIComponent(rec.match_id)+'/fights'),rec.champion)}
+ catch(e){found={lead:'교전 판정을 불러오지 못해 영상만 엽니다. ('+e.message+')'}}
+ if(turn!==viewTurn)return;
+ setView({...base,...found});attach(rec)
+}
+/* 하이라이트 */
+function drawHighlights(){
+ const v=state.view,h=v.rec?.highlights;
+ $('hlPlay').hidden=!h;$('hlMake').hidden=!v.rec;$('hlMake').textContent=h?'다시 만들기':'하이라이트 만들기';
+ $('clipText').textContent=v.example?'예시: 킬과 도움을 올린 6장면, 2분 13초':h?'킬과 도움을 올린 '+h.clips.length+'장면':v.rec?'킬과 도움을 올린 장면을 골라 효과를 넣고 이어 붙입니다.':'녹화한 영상이 있어야 만들 수 있습니다.'
+}
+$('hlMake').onclick=async()=>{
+ try{await act('/recordings/'+state.view.rec.id+'/highlights');watchStudio()}catch(e){$('clipText').textContent=e.message}
+};
+$('hlPlay').onclick=()=>{
+ const {rec}=state.view,h=rec.highlights,reel=$('reel'),base='/studio/recordings/'+rec.id+'/highlights/';$('movie').pause();
+ const open=(file,title,chip)=>{
+  $('theaterTitle').textContent=title;[...$('sceneChips').children].forEach(c=>c.setAttribute('aria-pressed',String(c===chip)));
+  // 다시 만든 영상이 예전 것으로 보이지 않게 주소를 바꾼다
+  reel.src=base+file+'?t='+Date.now();reel.play().catch(()=>{})
+ };
+ const chips=[['highlights.mp4','전체 이어 보기'],...h.clips.map(c=>[c.file,c.title])].map(([file,title])=>{const b=el('button',title,'btn small');b.type='button';b.onclick=()=>open(file,title,b);return b});
+ $('sceneChips').replaceChildren(...chips);$('theater').showModal();chips[0].click()
+};
+$('theater').onclose=()=>{const v=$('reel');v.pause();v.removeAttribute('src');v.load()};
+$('quit').onclick=async()=>{
+ if(!confirm('앱과 녹화 프로그램을 모두 끌까요?'))return;
+ try{await act('/quit');clearTimeout(studioTimer);say('quitStatus','프로그램을 껐습니다. 이 창을 닫아도 됩니다.')}catch(e){say('quitStatus',e.message,true)}
+};
 
 /* 예시 분석: 아래 자료는 모두 지어낸 것이다. 실제 경기 화면에는 쓰지 않는다. */
 const U='var(--us)',T='var(--them)';

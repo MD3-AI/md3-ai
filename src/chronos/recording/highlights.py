@@ -14,14 +14,13 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
-import subprocess
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from chronos.paths import artifact_root
+from chronos.recording import effects
 from chronos.recording.ffmpeg_capture import find_ffmpeg
 from chronos.recording.session_format import GAME_EVENTS_FILE, iter_jsonl
 from chronos.recording.timeline import SessionTimeline
@@ -34,11 +33,6 @@ BEFORE_MS, AFTER_MS = 8_000, 4_000
 PEOPLE_MIN = 3
 OBJECTIVES = {"DragonKill": "용", "BaronKill": "바론"}
 TIMELINE_OBJECTIVES = {"DRAGON": "용", "BARON_NASHOR": "바론"}
-FONTS = (
-    "C:/Windows/Fonts/malgun.ttf",
-    "/mnt/c/Windows/Fonts/malgun.ttf",
-    "/usr/share/fonts/truetype/nanum/NanumGothic.ttf",
-)
 
 
 @dataclass(frozen=True)
@@ -174,55 +168,6 @@ def pick_top(items: list[Highlight], top: int) -> list[Highlight]:
     return sorted(best, key=lambda h: h.start_ms)
 
 
-def _run(cmd: list[str], cwd: Path) -> None:
-    # 관제에서 돌릴 때 검은 창을 띄우지 않고, 게임보다 낮은 순위로 돌린다 (Windows)
-    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(
-        subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0
-    )
-    r = subprocess.run(
-        cmd, cwd=cwd, capture_output=True, check=False, creationflags=flags
-    )
-    if r.returncode:
-        tail = r.stderr.decode("utf-8", "replace")[-400:]
-        raise RuntimeError(f"FFmpeg 실패: {tail}")
-
-
-def make_video(
-    video: Path,
-    spans: list[tuple[int, int, str]],
-    out_dir: Path,
-    ffmpeg: str,
-    on_step: Callable[[str], None] = lambda _m: None,
-) -> Path:
-    """(영상 시작 ms, 끝 ms, 자막) 목록 → 장면별 mp4 와 이어 붙인 highlights.mp4."""
-    out_dir.mkdir(parents=True, exist_ok=True)
-    for old in out_dir.glob("clip_*.mp4"):  # 전에 만든 장면이 섞이지 않게
-        old.unlink()
-    font = next((f for f in FONTS if os.path.isfile(f)), None)
-    names = []
-    for i, (a, b, title) in enumerate(spans, 1):
-        on_step(f"장면 {i}/{len(spans)} 자르는 중")
-        name = f"clip_{i:02d}.mp4"
-        vf = "fps=30,scale=1920:1080,format=yuv420p"
-        if font:
-            # 자막은 파일로 넘겨 특수문자 문제를 피한다
-            (out_dir / "caption.txt").write_text(title, encoding="utf-8")
-            path = font.replace(":", r"\:")
-            vf += (f",drawtext=fontfile='{path}':textfile=caption.txt:fontsize=40:fontcolor=white:"
-                   "box=1:boxcolor=black@0.55:boxborderw=14:x=(w-tw)/2:y=90:enable='lt(t,3.5)'")  # fmt: skip
-        _run([ffmpeg, "-y", "-loglevel", "error", "-ss", f"{a / 1000:.3f}", "-i", str(video),
-              "-t", f"{(b - a) / 1000:.3f}", "-an", "-vf", vf, "-c:v", "libx264",
-              "-preset", "veryfast", "-crf", "20", name], out_dir)  # fmt: skip
-        names.append(name)
-    (out_dir / "caption.txt").unlink(missing_ok=True)
-    listing = out_dir / "clips.txt"
-    listing.write_text("".join(f"file '{n}'\n" for n in names), encoding="utf-8")
-    _run([ffmpeg, "-y", "-loglevel", "error", "-f", "concat", "-i", listing.name,
-          "-c", "copy", "-movflags", "+faststart", "highlights.mp4"], out_dir)  # fmt: skip
-    listing.unlink()
-    return out_dir / "highlights.mp4"
-
-
 def build(
     session_dir: Path,
     me: str,
@@ -245,7 +190,15 @@ def build(
         if a is None:
             continue  # 영상에 없는 구간
         picked.append(h)
-        spans.append((a, b if b is not None else a + h.end_ms - h.start_ms, h.title))
+        mine = (line.video_ms(k.time_ms) for k in h.kills if k.killer == me)
+        spans.append(
+            effects.Scene(
+                a,
+                b if b is not None else a + h.end_ms - h.start_ms,
+                h.title,
+                tuple(t for t in mine if t is not None),
+            )
+        )
     if not spans:
         return None, []
     ffmpeg = find_ffmpeg()
@@ -253,7 +206,7 @@ def build(
         raise RuntimeError("FFmpeg 를 찾지 못함")
     video = next(session_dir.glob("video.*"))
     out = (root or artifact_root()) / OUT_DIR / session_dir.name
-    result = make_video(video, spans, out, ffmpeg, on_step)
+    result = effects.render(video, spans, out, ffmpeg, on_step, heading=f"{me} 하이라이트")
     rows = [
         {"file": f"clip_{i:02d}.mp4", "title": h.title, "start_game_ms": h.start_ms,
          "end_game_ms": h.end_ms, "score": h.score}

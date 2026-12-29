@@ -225,6 +225,7 @@ class _Game:
     def __init__(self, gid):
         self.game_id, self.created_ms, self.game_mode = gid, 0, "CLASSIC"
         self.map_id, self.duration_s = 11, 900
+        self.champion_name, self.win, self.kda = "아리", True, (3, 1, 5)
 
 
 class _Person:

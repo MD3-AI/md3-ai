@@ -558,6 +558,9 @@ class RecorderService:
                     "game_mode": g.game_mode,
                     "map_id": g.map_id,
                     "duration_s": g.duration_s,
+                    "champion_name": g.champion_name,
+                    "win": g.win,
+                    "kda": g.kda,
                     "replay_state": lcu.replay_state(g.game_id) or "unknown",
                 }
             )
