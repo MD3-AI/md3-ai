@@ -122,6 +122,8 @@ td .note{display:block}
 .mark i::before{content:'';width:16px;height:16px;border-radius:50%;background:var(--dot)}
 .mark[aria-pressed=true]{color:var(--text);z-index:1}
 .mark[aria-pressed=true] i::before{width:28px;height:28px}
+.dense .mark{width:24px;margin-left:-12px}.dense .mark i::before{width:12px;height:12px}.dense .mark[aria-pressed=true] i::before{width:22px;height:22px}
+.mark span{white-space:nowrap}.mark:not([aria-pressed=true]) span.crowded{visibility:hidden}
 .legend{display:flex;flex-wrap:wrap;gap:6px 20px;font-size:14px;color:var(--muted)}
 .seen{background:var(--panel);border-radius:6px;padding:18px 20px}
 .seen h3{font-size:16px;margin-bottom:12px}
@@ -233,7 +235,7 @@ td .note{display:block}
    </div>
    <div class="group" id="videoTools" hidden><label class="note">영상 시차(초) <input class="field" id="offset" type="number" step="0.1" value="0"></label><p class="note" style="flex:1 1 300px">영상이 경기보다 30초 먼저 시작하면 30을 넣으세요.</p></div>
    <p class="status" id="videoStatus" role="status"></p>
-   <section id="timeline" aria-label="경기 타임라인" hidden><div id="marks"></div><div class="legend" id="legend"></div></section>
+   <section id="timeline" aria-label="경기 타임라인" hidden><div id="marks"></div><div class="row" style="gap:10px 20px"><div class="legend" id="legend"></div><div class="group" style="gap:8px"><button class="btn small" id="allScenes" type="button" hidden></button><button class="btn small" id="prev" type="button">이전 교전</button><button class="btn small" id="next" type="button">다음 교전</button></div></div></section>
    <section class="row" style="border-top:1px solid var(--line);padding-top:20px"><div><h2 style="font-size:19px">내 하이라이트</h2><p class="note" id="clipText"></p></div>
     <!-- 연결할 곳: 하이라이트 재생. 경기별 하이라이트 주소가 생기면 버튼을 켠다. -->
     <div class="group" style="gap:10px"><button class="btn small" type="button" disabled>이어서 보기</button><button class="btn small" type="button" disabled>장면 고르기</button></div></section>
@@ -319,15 +321,16 @@ async function loadGames(turn){
  }catch(e){if(turn===searchTurn)say('gamesStatus',e.message,true)}
  finally{if(turn===searchTurn)$('more').disabled=false}
 }
+const nameOf=m=>m.champion_ko||m.champion;
 const resultOf=m=>m.win==null?'결과 미확인':m.win?'승리':'패배';
 const minutes=m=>m.duration==null?'시간 미확인':Math.round(m.duration/60)+'분';
 function gameRow(m){
  // 연결할 곳: CS와 포지션은 /history 응답에 아직 없어 칸을 만들지 않았다.
- const tr=el('tr'),champ=el('th',m.champion),game=el('td',minutes(m)),act=el('td');
+ const tr=el('tr'),champ=el('th',nameOf(m)),game=el('td',minutes(m)),act=el('td');
  champ.scope='row';champ.style.fontWeight=700;
  game.append(el('span',[m.queue,m.date?new Date(m.date).toLocaleDateString('ko-KR'):''].filter(Boolean).join(', '),'note'));
  const film=m.playback==='video',b=el('button',film?'영상으로 분석':'기록으로 분석','btn small'+(film?' main':''));
- b.type='button';b.setAttribute('aria-label',m.champion+' '+resultOf(m)+' 경기 '+b.textContent);
+ b.type='button';b.setAttribute('aria-label',nameOf(m)+' '+resultOf(m)+' 경기 '+b.textContent);
  b.onclick=()=>openMatch(m);act.append(b);
  tr.append(el('td',resultOf(m),m.win==null?'':m.win?'win':'loss'),champ,el('td',m.kda.join(' / ')),game,act);
  return tr
@@ -336,7 +339,7 @@ function drawTotals(){
  const list=state.matches;$('totals').replaceChildren();if(!list.length)return;
  const wins=list.filter(m=>m.win===true).length,losses=list.filter(m=>m.win===false).length;
  const avg=i=>(list.reduce((s,m)=>s+m.kda[i],0)/list.length).toFixed(1);
- const count=new Map();for(const m of list)count.set(m.champion,(count.get(m.champion)||0)+1);
+ const count=new Map();for(const m of list)count.set(nameOf(m),(count.get(nameOf(m))||0)+1);
  const top=[...count].sort((a,b)=>b[1]-a[1])[0];
  for(const [name,value] of [['불러온 '+list.length+'경기',wins+'승 '+losses+'패'],['평균 킬 / 데스 / 도움',[0,1,2].map(avg).join(' / ')],...(top[1]>1?[['많이 쓴 챔피언',top[0]+' '+top[1]+'경기']]:[])]){
   const d=el('div',name,'note');d.append(el('strong',value));d.lastChild.style.color='var(--text)';$('totals').append(d)
@@ -395,7 +398,8 @@ function seek(ms){
 
 /* 분석 화면. view 하나로 예시와 실제 경기를 같은 틀에 그린다.
    scene: {ms, seekMs, kind, name, title, what, us, them, alts:[{do,when,pro,con,evidence}], limit} */
-const kinds={fix:['내 잘못','var(--accent)'],good:['잘한 교전','var(--us)'],away:['내가 없던 교전','var(--away)'],check:['다시 볼 장면','var(--accent)']};
+const kinds={fix:['내 잘못','var(--accent)'],good:['잘한 교전','var(--us)'],away:['내가 없던 교전','var(--away)'],check:['다시 볼 장면','var(--accent)'],
+ win:['우리 팀이 이득 본 교전','var(--us)'],lose:['우리 팀이 손해 본 교전','var(--accent)'],even:['주고받은 교전','var(--away)']};
 function setView(view){
  closeVideo();state.view=view;
  $('back').href='#/'+(view.back||'games');$('back').textContent=view.back==='home'?'처음으로':view.back===''?'첫 화면으로':'경기 목록으로';
@@ -408,60 +412,122 @@ function setView(view){
  $('marks').replaceChildren();$('timeline').hidden=!view.scenes.length;
  const key=view.scenes.findIndex(s=>s===view.key);
  $('showKey').hidden=key<0;
- if(key>=0){$('showKey').textContent=clock(view.key.ms)+' 장면 보기';$('showKey').onclick=()=>{pickScene(key);$('stage').scrollIntoView({block:'center',behavior:'smooth'})}}
+ if(key>=0){$('showKey').textContent=clock(view.key.ms)+' 장면 보기';$('showKey').onclick=()=>{pickScene(state.view.scenes.indexOf(view.key));$('stage').scrollIntoView({block:'center',behavior:'smooth'})}}
+ drawMarks();
+ if(view.scenes.length)pickScene(Math.max(key,0),false)
+}
+function drawMarks(){
+ const view=state.view;$('marks').replaceChildren();
+ $('allScenes').hidden=!view.every;
+ if(view.every)$('allScenes').textContent=view.scenes===view.every?'큰 교전만 보기':'교전 '+view.every.length+'개 모두 보기';
  const end=Math.max(view.durationMs||0,...view.scenes.map(s=>s.ms),1);
  view.scenes.forEach((s,i)=>{
   const b=el('button','','mark');b.type='button';b.style.left=s.ms/end*100+'%';b.style.setProperty('--dot',kinds[s.kind][1]);
   b.setAttribute('aria-label',clock(s.ms)+' '+s.name+', '+kinds[s.kind][0]);b.append(el('i'),el('span',clock(s.ms)));b.onclick=()=>pickScene(i);$('marks').append(b)
  });
+ $('marks').classList.toggle('dense',view.scenes.some((x,i)=>i&&(x.ms-view.scenes[i-1].ms)/end<.06));
  $('legend').replaceChildren(...[...new Set(view.scenes.map(s=>s.kind))].map(k=>{const n=el('span'),d=el('span','● ');d.style.color=kinds[k][1];n.append(d,kinds[k][0]);return n}));
- if(view.scenes.length)pickScene(Math.max(key,0),false)
 }
+$('allScenes').onclick=()=>{
+ const v=state.view,now=v.scenes[v.at];v.scenes=v.scenes===v.every?v.top:v.every;
+ drawMarks();pickScene(Math.max(0,v.scenes.indexOf(now)),false)
+};
 function pickScene(i,move=true){
- const s=state.view.scenes[i],box=$('advice');
+ const all=state.view.scenes,s=all[i],box=$('advice');
+ state.view.at=i;$('prev').disabled=i===0;$('next').disabled=i===all.length-1;
+ $('prev').onclick=()=>pickScene(i-1);$('next').onclick=()=>pickScene(i+1);
  [...$('marks').children].forEach((n,j)=>n.setAttribute('aria-pressed',String(i===j)));
  if(state.view.example){drawUnits($('stage'),s.units);$('stageTag').textContent=clock(s.ms)+' '+s.name;$('stageTag').hidden=false}
  const top=el('div'),h=el('h2',s.title);h.style.cssText='font-size:26px;line-height:1.35;font-weight:800';
  const what=el('p',s.what,'soft');what.style.marginTop='10px';top.append(h,what);
- const seen=el('div','','seen');seen.append(el('h3','그때 화면에 보인 것'));
+ const seen=el('div','','seen');seen.append(el('h3',s.seenTitle||'그때 화면에 보인 것'));
  if(s.us||s.them){
   const sides=el('div','','sides');
   for(const [name,value,color] of [['우리 팀',s.us,'--us'],['상대 팀',s.them,'--them']]){const d=el('div',name);d.style.color='var('+color+')';d.append(el('strong',value||'미확인'));sides.append(d)}
   seen.append(sides)
  }else seen.append(el('p','영상에서 읽은 인원과 체력은 아직 연결되지 않았습니다.','soft'));
- const alts=el('div'),ah=el('h3','다른 선택지');ah.style.fontSize='18px';alts.append(ah);
+ const alts=el('div'),ah=el('h3',s.altsTitle||'다른 선택지');ah.style.fontSize='18px';alts.append(ah);
  for(const a of s.alts){
-  const d=el('div','','alt');d.append(el('strong',a.do));
-  for(const [name,value] of [['이럴 때',a.when],['좋은 점',a.pro],['부담',a.con]])if(value)d.append(el('p',name+': '+value,'soft'));
+  const d=el('div','','alt');d.append(...(a.tag?[el('p',a.tag,'note')]:[]),el('strong',a.do));
+  for(const [name,value] of [['기록',a.record],['이럴 때',a.when],['좋은 점',a.pro],['부담',a.con]])if(value)d.append(el('p',name+': '+value,'soft'));
   if(a.evidence)d.append(el('p','근거: '+a.evidence,'note'));alts.append(d)
  }
- if(!s.alts.length)alts.append(el('p','판단을 보류했습니다. 지금 가진 정보만으로는 다른 선택지를 말하기 어렵습니다.','soft'));
+ if(!s.alts.length)alts.append(el('p',s.noAlts||'판단을 보류했습니다. 지금 가진 정보만으로는 다른 선택지를 말하기 어렵습니다.','soft'));
  box.replaceChildren(top,seen,alts,el('p',s.limit,'note'));box.hidden=false;
+ // 가까이 붙은 시각은 겹쳐서 못 읽으므로 고른 장면 둘레부터 띄엄띄엄 적는다
+ const end=Math.max(state.view.durationMs||0,...all.map(x=>x.ms),1),shown=[s.ms];
+ [...$('marks').children].forEach((n,j)=>{const free=shown.every(t=>Math.abs(t-all[j].ms)/end*$('marks').clientWidth>46);if(free)shown.push(all[j].ms);n.lastChild.className=free||j===i?'':'crowded'});
  if(move)seek(s.seekMs??s.ms)
 }
 
-/* 실제 경기: 서버가 준 복기 카드만 보여 준다. 잘함·못함은 여기서 지어내지 않는다. */
+/* 교전 판정(/matches/{id}/fights)을 화면 장면으로 바꾼다. 판정은 팀 단위이고, 개인 잘못은 여기서 지어내지 않는다. */
+const adviceNames={skill:'스킬 사용',map:'미아핑·합류',good:'잘한 플레이',gain:'다음 기회'};
+const gradeKinds={good:'win',bad:'lose',even:'even'};
+function fightView(data,champion){
+ const me=data.champions[champion.toLowerCase()]||champion,side=data.teams.red.includes(me)?'red':data.teams.blue.includes(me)?'blue':null;
+ if(!side)throw Error('이 경기에서 내 챔피언을 찾지 못했습니다.');
+ const other=side==='blue'?'red':'blue';
+ const scenes=data.fights.map(f=>{
+  const v=f[side],joined=f.members[side].includes(me);
+  // 'check'는 영상으로 확인하라는 항목이라 장면 영상이 연결된 뒤에 보여 준다.
+  const tips=v.advice.filter(a=>a.kind!=='check').map(a=>({mine:a.who.split(', ').includes(me),good:a.kind==='good',do:a.do,record:a.when,tag:(a.who.split(', ').includes(me)?'나 ('+me+')':a.who)+', '+(adviceNames[a.kind]||'조언')}));
+  tips.sort((a,b)=>b.mine-a.mine);
+  return {ms:f.start_ms,seekMs:Math.max(0,f.start_ms-15000),kind:gradeKinds[v.grade]||'even',name:f.place+' 교전',weight:f.weight,joined,
+   forMe:tips.some(t=>t.mine&&!t.good),title:v.title,
+   what:clock(f.start_ms)+' '+f.place+'. '+(joined?'나도 이 교전에 있었습니다.':'이 교전 기록에 나는 없습니다.'),
+   seenTitle:'교전에 낀 인원 (끝난 뒤 기록)',us:f.members[side].length+'명',them:f.members[other].length+'명',
+   altsTitle:'짚어 볼 점',alts:tips,noAlts:'기록에서 따로 짚을 점을 찾지 못했습니다.',
+   limit:'경기 기록으로 낸 팀 단위 추정이며 기준은 검수 전입니다. 누가 먼저 싸움을 걸었는지와 그때 시야는 기록에 없어서, 누구 잘못인지는 아직 가리지 않습니다.'}
+ });
+ const lost=scenes.filter(s=>s.kind==='lose'),biggest=l=>[...l].sort((a,b)=>b.weight-a.weight)[0];
+ const key=biggest(lost.filter(s=>s.forMe))||biggest(lost.filter(s=>s.joined))||biggest(lost)||biggest(scenes);
+ // 킬 하나짜리까지 모두 세면 수십 개라 큰 교전부터 보여 준다
+ const top=[...scenes].sort((a,b)=>b.weight-a.weight).slice(0,8);
+ if(key&&!top.includes(key))top[top.length-1]=key;
+ top.sort((a,b)=>a.ms-b.ms);
+ return {scenes:top,top,every:scenes.length>8?scenes:null,key,kicker:'이 판의 교전 판정',
+  headline:!scenes.length?'교전 기록이 없습니다':lost.length?'교전 '+scenes.length+'번 중 '+lost.length+'번 손해 봤습니다':'손해 본 교전이 없습니다',
+  lead:!key?'이 경기에는 판정할 교전이 없습니다.':lost.length?clock(key.ms)+' '+key.name+'부터 보세요. '+key.title+'입니다.':'가장 컸던 교전은 '+clock(key.ms)+' '+key.name+'입니다.'}
+}
+
+/* 실제 경기: 교전 판정을 먼저 쓰고, 판정할 수 없는 경기면 장면 복기를 보여 준다. */
 async function openMatch(m){
  const turn=++viewTurn,who=state.riotId,sample=state.sample;
- const base={match:m,facts:[resultOf(m),m.queue,m.champion,minutes(m),...(sample?['예제 경기']:[])],durationMs:(m.duration||0)*1000,videoText:'이 경기에 연결된 영상이 없습니다. 직접 녹화한 영상을 고르면 장면과 함께 볼 수 있습니다.',scenes:[]};
+ const base={match:m,facts:[resultOf(m),m.queue,nameOf(m),minutes(m),...(sample?['예제 경기']:[])],durationMs:(m.duration||0)*1000,videoText:'이 경기에 연결된 영상이 없습니다. 직접 녹화한 영상을 고르면 장면과 함께 볼 수 있습니다.',scenes:[]};
  setView({...base,kicker:'경기 복기',headline:'경기를 살펴보고 있습니다',lead:'잠시만 기다려 주세요.'});go('analysis');
  try{
-  let data;
+  let data,why='';
   if(sample&&m.id==='fixture_001'){
    const saved=await api('/matches',{match_id:m.id});
    const run=await api('/matches/'+encodeURIComponent(saved.match_id)+'/analyses',{});
    data=await api('/analyses/'+encodeURIComponent(run.run_id))
-  }else data=await api('/history/'+encodeURIComponent(m.id)+'/review',{riot_id:who});
+  }else if(sample)data=await api('/history/'+encodeURIComponent(m.id)+'/review',{riot_id:who});
+  else{
+   try{
+    const found=fightView(await api('/matches/'+encodeURIComponent(m.id)+'/fights'),m.champion);
+    if(turn!==viewTurn)return;
+    setView({...base,...found});remember(m,who,sample,'교전 '+found.scenes.length+'개');
+    openRecording(m,turn);return
+   }catch(e){
+    if(turn!==viewTurn)return;
+    why='교전 판정을 하지 못해 장면 복기만 보여 드립니다. ('+e.message+') ';
+    data=await api('/history/'+encodeURIComponent(m.id)+'/review',{riot_id:who})
+   }
+  }
   if(turn!==viewTurn)return;
-  // 연결할 곳: us·them(화면에 보인 인원·체력), 장면 등급, 전체에서 고른 "바꿀 것 하나".
+  // 연결할 곳: 영상에서 읽은 인원·체력, 교전에서 내 잘못인지 가리는 판정.
   const scenes=[...data.coaching].sort((a,b)=>a.decision_ms-b.decision_ms).map(c=>({
    ms:c.decision_ms,seekMs:c.review_start_ms,kind:'check',name:c.location,title:c.location,what:c.message,
    alts:c.choices.map(a=>({do:a.title,when:a.conditions.join(' / '),pro:a.benefit,con:a.tradeoffs.join(' / '),evidence:a.evidence_ids.join(', ')})),
    limit:'경기 기록을 바탕으로 한 복기입니다. 다른 선택의 결과는 확인할 수 없습니다.'}));
   const key=scenes.find(s=>s.alts.length)||scenes[0];
-  setView({...base,scenes,key,kicker:'경기 복기',headline:scenes.length?'다시 볼 장면 '+scenes.length+'개를 찾았습니다':'다시 볼 장면을 찾지 못했습니다',lead:scenes.length?'시간 막대에서 장면을 고르면 그때 상황을 볼 수 있습니다.':'이 경기에는 복기할 기록이 없습니다.'});
-  state.recent=[{m,who,sample,count:scenes.length},...state.recent.filter(r=>r.m.id!==m.id)].slice(0,5)
+  setView({...base,scenes,key,kicker:'경기 복기',headline:scenes.length?'다시 볼 장면 '+scenes.length+'개를 찾았습니다':'다시 볼 장면을 찾지 못했습니다',lead:why+(scenes.length?'시간 막대에서 장면을 고르면 그때 상황을 볼 수 있습니다.':'이 경기에는 복기할 기록이 없습니다.')});
+  remember(m,who,sample,'다시 볼 장면 '+scenes.length+'개')
  }catch(e){if(turn===viewTurn)setView({...base,kicker:'경기 복기',headline:'분석을 불러오지 못했습니다',lead:e.message,failed:true})}
+ openRecording(m,turn)
+}
+function remember(m,who,sample,summary){state.recent=[{m,who,sample,summary},...state.recent.filter(r=>r.m.id!==m.id)].slice(0,5)}
+async function openRecording(m,turn){
  if(turn!==viewTurn||m.playback!=='video')return;
  const url='/history/'+encodeURIComponent(m.id)+'/video';
  try{
@@ -475,8 +541,8 @@ function drawRecent(){
  // 연결할 곳: 로그인 뒤에는 계정에 저장된 분석 목록. 지금은 이 탭에서 연 것만 보인다.
  $('recent').replaceChildren(...state.recent.map(r=>{
   const b=el('button','','recent row'),t=el('span');b.type='button';
-  const name=el('strong',r.m.champion+' '+resultOf(r.m));name.style.cssText='display:block;font-size:18px';
-  t.append(name,el('span',r.m.queue+', '+minutes(r.m)+', 다시 볼 장면 '+r.count+'개','note'));
+  const name=el('strong',nameOf(r.m)+' '+resultOf(r.m));name.style.cssText='display:block;font-size:18px';
+  t.append(name,el('span',r.m.queue+', '+minutes(r.m)+', '+r.summary,'note'));
   const more=el('strong','다시 보기');more.style.color='var(--accent)';b.append(t,more);
   b.onclick=()=>{if(state.riotId!==r.who){search(r.who)}state.sample=r.sample;openMatch(r.m)};return b
  }));

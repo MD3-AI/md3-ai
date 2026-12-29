@@ -37,6 +37,7 @@ def test_review_is_cached_and_translated(client):
         data = client.get("/matches/KR_1/fights").json()
         assert data["teams"]["blue"] == ["아리"] * 5
         assert data["fights"][0]["blue"]["grade"] == "good"
+        assert data["fights"][0]["members"] == {"blue": ["아리"], "red": ["아리"]}
     assert len(client.calls) == 2
 
 

@@ -1,7 +1,9 @@
 """전적 검색과 종료 경기 선택. 실제 경기와 합성 예제의 분석 경로를 분리한다."""
 
 import os
+import re
 from contextlib import contextmanager
+from functools import lru_cache
 from urllib.parse import quote
 
 import httpx2
@@ -60,6 +62,27 @@ def api_key():
 @router.get("/history/config")
 def config():
     return {"enabled": bool(api_key()), "example": EXAMPLE}
+
+
+@lru_cache(maxsize=8)
+def champion_names(patch: str) -> dict[str, str]:
+    """챔피언 영어 이름 → 한국어 이름. Riot 공개 자료이며 계정 정보를 보내지 않는다."""
+    url = f"https://ddragon.leagueoflegends.com/cdn/{patch}.1/data/ko_KR/champion.json"
+    response = httpx2.get(url, timeout=5)
+    response.raise_for_status()
+    # 경기 기록과 이 자료의 대소문자가 다른 챔피언이 있다 (FiddleSticks / Fiddlesticks)
+    return {k.lower(): v["name"] for k, v in response.json()["data"].items()}
+
+
+def korean_name(champion: str | None, version: str) -> str | None:
+    """이름표를 못 받으면 None. 전적 조회는 그대로 이어진다."""
+    patch = re.match(r"\d+\.\d+(?=\.)", version)
+    if not champion or not patch:
+        return None
+    try:
+        return champion_names(patch[0]).get(champion.lower())
+    except (httpx2.HTTPError, ValueError, KeyError, TypeError, AttributeError):
+        return None
 
 
 def fetch(client, path):
@@ -173,6 +196,7 @@ def history(body: Search, request: Request):
                     "game_version": version,
                     "playback": playback_kind(mid, version) if local else "desktop",
                     "champion": p.get("championName") or "챔피언 미확인",
+                    "champion_ko": korean_name(p.get("championName"), version),
                     "win": p.get("win") if type(p.get("win")) is bool else None,
                     "duration": info.get("gameDuration"),
                     "kda": [counter(p, k) for k in ("kills", "deaths", "assists")],

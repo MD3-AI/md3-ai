@@ -378,6 +378,11 @@ def review_match(
                 "end_ms": fight.end,
                 "place": place_of(fight.kills[0].get("position")) or "위치 미확인",
                 "weight": pair[BLUE].weight(),
+                # 처치·도움·피해 기록에 나온 사람. 그때 화면에 보인 인원이 아니다
+                "members": {
+                    side: sorted(view.players[p].name for p in fight.members[team])
+                    for side, team in (("blue", BLUE), ("red", RED))
+                },
                 "blue": pair[BLUE].to_dict(),
                 "red": pair[RED].to_dict(),
             }

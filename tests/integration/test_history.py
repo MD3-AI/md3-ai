@@ -3,6 +3,7 @@
 import httpx2
 from fastapi.testclient import TestClient
 
+from chronos.api import history
 from chronos.api.main import create_app
 
 
@@ -159,3 +160,16 @@ def test_timeline_groups_participation_within_five_seconds():
     assert [c["review_start_ms"] for c in cards] == [0, 10000, 14000, 15001]
     assert cards[1]["event_count"] == 2
     assert all(c["mode"] == "hold" and not c["choices"] for c in cards)
+
+
+def test_korean_champion_name_and_fallback(monkeypatch):
+    monkeypatch.setattr(history, "champion_names", lambda patch: {"monkeyking": "오공"})
+    assert history.korean_name("MonkeyKing", "16.24.1.1") == "오공"
+    assert history.korean_name("NewOne", "16.24.1.1") is None
+    assert history.korean_name("MonkeyKing", "") is None
+
+    def offline(patch):
+        raise httpx2.ConnectError("offline")
+
+    monkeypatch.setattr(history, "champion_names", offline)
+    assert history.korean_name("MonkeyKing", "16.24.1.1") is None
