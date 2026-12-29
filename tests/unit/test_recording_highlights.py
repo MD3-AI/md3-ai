@@ -54,10 +54,8 @@ def test_read_events_and_timeline(tmp_path):
     kills, objectives, champions = read_moments(tmp_path)
     assert kills == [NamedKill(50, "가", "나", frozenset({"다"}))]
     assert objectives == [(90, "바론")] and champions == {"가", "나", "다"}
-    tl = tmp_path / "tl.json"
     events = [{"type": "ELITE_MONSTER_KILL", "monsterType": m, "timestamp": 7} for m in ("DRAGON", "HORDE")]  # fmt: skip
-    tl.write_text(json.dumps({"frames": [{"events": events}]}), encoding="utf-8")
-    assert timeline_objectives(tl) == [(7, "용")]
+    assert timeline_objectives([{"events": events}, {}]) == [(7, "용")]
 
 
 @pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="FFmpeg 없음")
@@ -74,3 +72,52 @@ def test_cut_and_join_real_file(tmp_path):
     cap = cv2.VideoCapture(str(out))
     assert cap.get(cv2.CAP_PROP_FRAME_COUNT) == pytest.approx(90, abs=3)
     cap.release()
+
+
+def test_web_makes_highlights_for_session(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from chronos.recording import highlights
+    from chronos.recording.service import RecorderService
+    from chronos.recording.synthetic import write_synthetic_session
+    from chronos.recording.web.app import create_app
+
+    d = write_synthetic_session(tmp_path)
+
+    def who(c, t):
+        return {"champion": c, "team": t}
+
+    rows = [{"kind": "event", "t_ms": 1, "event_id": i, "event_name": "ChampionKill", "event_time_ms": 9_000 + i,
+             "payload": {"killer": who("가", "blue"), "victim": who(v, "red"), "assisters": []}}
+            for i, v in enumerate("나다")]  # fmt: skip
+    (d / "game_events.jsonl").write_text(
+        "\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8"
+    )
+    calls = []
+
+    def build(session, me, *, top, frames, root, on_step):
+        calls.append((session.name, me, top, frames))
+        out = root / highlights.OUT_DIR / session.name
+        out.mkdir(parents=True)
+        (out / "highlights.mp4").write_bytes(b"x")
+        made = {"champion": me, "clips": []}
+        (out / "highlights.json").write_text(json.dumps(made), encoding="utf-8")
+        return out / "highlights.mp4", [1]
+
+    monkeypatch.setattr(highlights, "build", build)
+    svc = RecorderService(tmp_path, demo=True)
+    c = TestClient(create_app(svc, "t"))
+    h, url = {"X-Chronos-Token": "t"}, f"/api/sessions/{d.name}/highlights"
+    assert c.get(url).status_code == 403
+    o = c.get(url, headers=h).json()
+    assert o["champions"] == ["가", "나", "다"] and o["made"] is None
+    assert c.post(f"{url}/open", headers=h, json={}).status_code == 409
+    assert c.post(url, headers=h, json={"champion": "없음"}).status_code in (400, 422)
+    assert c.post(url, headers=h, json={"champion": "가", "top": 3}).status_code == 200
+    svc._hl_thread.join(5)
+    assert c.get("/api/highlights/status", headers=h).json()["job"]["state"] == "done"
+    assert calls == [(d.name, "가", 3, None)]
+    assert c.get(url, headers=h).json()["made"]["champion"] == "가"
+    c.post("/api/record/start", headers=h)
+    assert c.post(url, headers=h, json={"champion": "가"}).status_code == 409  # 녹화 중
+    svc.shutdown()

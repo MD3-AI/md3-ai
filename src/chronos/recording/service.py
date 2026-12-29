@@ -139,6 +139,9 @@ class RecorderService:
         self._replay_thread: threading.Thread | None = None
         self._replay_job: dict[str, Any] | None = None
         self._replay_screen_warned = False
+        self._hl_lock = threading.Lock()  # 하이라이트 만들기 (한 번에 하나)
+        self._hl_thread: threading.Thread | None = None
+        self._hl_job: dict[str, Any] | None = None
         # 영상 창 녹화 (게임이 아닌 창 하나를 사람이 골라 찍음, 게임 세션과 따로 저장)
         if windows is None:
             windows = list_windows
@@ -314,6 +317,8 @@ class RecorderService:
             raise RuntimeError(
                 "리플레이 녹화 중에는 관제를 끌 수 없습니다 (끝난 뒤 다시 누르세요)"
             )
+        if self.highlight_running():
+            raise RuntimeError("하이라이트를 만드는 중입니다 (끝난 뒤 다시 누르세요)")
         saved = None
         if self.rec.recording:
             session = self.rec.stop()
@@ -643,6 +648,107 @@ class RecorderService:
         mode = confirm_fog(self._dir(sid), confirmed)
         self.log(f"시야 확인 {sid}: {'맞음' if confirmed else '아님'} → {mode}")
         return {"session_id": sid, "capture_mode": mode}
+
+    # ---------------------------------------------------------------- 하이라이트
+    def highlight_running(self) -> bool:
+        t = self._hl_thread
+        return t is not None and t.is_alive()
+
+    def highlight_status(self) -> dict[str, Any]:
+        with self._hl_lock:
+            job = dict(self._hl_job) if self._hl_job else None
+        return {"running": self.highlight_running(), "job": job}
+
+    def _guess_champion(self, d: Path) -> str | None:
+        """본인(리플레이는 따라간) 챔피언 추정. 모르면 None → 화면에서 사람이 고른다."""
+        data = json.loads((d / "session.json").read_text(encoding="utf-8"))
+        rp = data.get("replay")
+        if rp:
+            try:
+                people = self._lcu().participants(rp["game_id"])
+            except Exception:  # noqa: BLE001 — 클라이언트가 꺼져 있으면 사람이 고른다
+                return None
+            pid = rp.get("followed_participant_id")
+            return next((x.champion_name for x in people if x.participant_id == pid), None)  # fmt: skip
+        team = (data.get("game") or {}).get("player_team")
+        if team is None:
+            return None
+        from chronos.preprocessing.scene_selection import find_champion, read_events
+
+        return find_champion(*read_events(d, team))
+
+    def highlight_options(self, sid: str) -> dict[str, Any]:
+        """고를 수 있는 챔피언, 추정한 본인 챔피언, 이미 만든 결과."""
+        from chronos.recording.highlights import OUT_DIR, read_moments
+
+        d = self._dir(sid)
+        champions = sorted(read_moments(d)[2])
+        guess = self._guess_champion(d) if champions else None
+        made = self.store / OUT_DIR / sid / "highlights.json"
+        done = json.loads(made.read_text(encoding="utf-8")) if made.is_file() else None
+        return {
+            "champions": champions,
+            "guess": guess if guess in champions else None,
+            "made": done,
+        }
+
+    def start_highlights(self, sid: str, champion: str, top: int = 6) -> dict[str, Any]:
+        from chronos.recording import highlights
+
+        d = self._dir(sid)
+        if self.rec.recording or self.replay_running() or self.window.running:
+            raise RuntimeError("녹화 중에는 하이라이트를 만들 수 없습니다 (끊김 방지)")
+        if champion not in highlights.read_moments(d)[2]:
+            raise ValueError("킬 기록에 없는 챔피언입니다")
+        with self._hl_lock:
+            if self.highlight_running():
+                raise RuntimeError("이미 하이라이트를 만드는 중")
+            self._hl_job = {"session_id": sid, "champion": champion, "state": "running",
+                            "step": "장면 고르는 중", "clips": 0, "error": None}  # fmt: skip
+
+            def update(**kw: Any) -> None:
+                with self._hl_lock:
+                    self._hl_job = {**(self._hl_job or {}), **kw}
+
+            def work() -> None:
+                try:
+                    out, items = highlights.build(
+                        d, champion, top=top, frames=self._timeline_frames(d),
+                        root=self.store, on_step=lambda m: update(step=m),
+                    )  # fmt: skip
+                    update(state="done" if out else "empty", clips=len(items))
+                    self.log(f"하이라이트 {sid}: 장면 {len(items)}개")
+                except Exception as e:  # noqa: BLE001 — 화면에 실패 이유를 보여 준다
+                    self.log(f"하이라이트 실패: {type(e).__name__}: {e}", "error")
+                    update(state="failed", error=str(e))
+
+            self._hl_thread = threading.Thread(target=work, daemon=True)
+            self._hl_thread.start()
+        return self.highlight_status()
+
+    def _timeline_frames(self, d: Path) -> list[dict[str, Any]] | None:
+        """리플레이 녹화에는 용·바론 이벤트가 없어 롤 클라이언트에서 채운다 (꺼져 있으면 생략)."""
+        data = json.loads((d / "session.json").read_text(encoding="utf-8"))
+        if not data.get("replay"):
+            return None
+        try:
+            return self._lcu().timeline(data["replay"]["game_id"])[1]
+        except Exception:  # noqa: BLE001
+            self.log("하이라이트: 롤 클라이언트가 없어 용·바론 표시는 뺍니다", "warn")
+            return None
+
+    def open_highlights(self, sid: str, *, play: bool) -> str:
+        from chronos.recording.highlights import OUT_DIR
+
+        self._dir(sid)
+        folder = self.store / OUT_DIR / sid
+        video = folder / "highlights.mp4"
+        if not video.is_file():
+            raise RuntimeError("아직 만든 하이라이트가 없습니다")
+        if play and sys.platform == "win32":
+            os.startfile(video)  # type: ignore[attr-defined]
+            return "opened"
+        return str(video) if play else self._open(folder)
 
     # ---------------------------------------------------------------- 세션
     def _dir(self, sid: str) -> Path:

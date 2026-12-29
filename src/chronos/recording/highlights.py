@@ -16,9 +16,10 @@ import argparse
 import json
 import os
 import subprocess
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 from chronos.paths import artifact_root
 from chronos.recording.ffmpeg_capture import find_ffmpeg
@@ -127,9 +128,10 @@ def read_moments(
     return kills, sorted(objectives), set().union(*(k.people for k in kills), set())
 
 
-def timeline_objectives(path: Path) -> list[tuple[int, str]]:
+def timeline_objectives(
+    frames: Iterable[Mapping[str, Any]],
+) -> list[tuple[int, str]]:
     """리플레이 이벤트에는 용·바론이 빠져 있어 경기 타임라인에서 채운다."""
-    frames = json.loads(path.read_text(encoding="utf-8"))["frames"]
     return sorted(
         (int(e["timestamp"]), TIMELINE_OBJECTIVES[e["monsterType"]])
         for f in frames
@@ -173,20 +175,33 @@ def pick_top(items: list[Highlight], top: int) -> list[Highlight]:
 
 
 def _run(cmd: list[str], cwd: Path) -> None:
-    r = subprocess.run(cmd, cwd=cwd, capture_output=True, check=False)
+    # 관제에서 돌릴 때 검은 창을 띄우지 않고, 게임보다 낮은 순위로 돌린다 (Windows)
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(
+        subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0
+    )
+    r = subprocess.run(
+        cmd, cwd=cwd, capture_output=True, check=False, creationflags=flags
+    )
     if r.returncode:
         tail = r.stderr.decode("utf-8", "replace")[-400:]
         raise RuntimeError(f"FFmpeg 실패: {tail}")
 
 
 def make_video(
-    video: Path, spans: list[tuple[int, int, str]], out_dir: Path, ffmpeg: str
+    video: Path,
+    spans: list[tuple[int, int, str]],
+    out_dir: Path,
+    ffmpeg: str,
+    on_step: Callable[[str], None] = lambda _m: None,
 ) -> Path:
     """(영상 시작 ms, 끝 ms, 자막) 목록 → 장면별 mp4 와 이어 붙인 highlights.mp4."""
     out_dir.mkdir(parents=True, exist_ok=True)
+    for old in out_dir.glob("clip_*.mp4"):  # 전에 만든 장면이 섞이지 않게
+        old.unlink()
     font = next((f for f in FONTS if os.path.isfile(f)), None)
     names = []
     for i, (a, b, title) in enumerate(spans, 1):
+        on_step(f"장면 {i}/{len(spans)} 자르는 중")
         name = f"clip_{i:02d}.mp4"
         vf = "fps=30,scale=1920:1080,format=yuv420p"
         if font:
@@ -209,13 +224,20 @@ def make_video(
 
 
 def build(
-    session_dir: Path, me: str, *, top: int = 6, timeline: Path | None = None
+    session_dir: Path,
+    me: str,
+    *,
+    top: int = 6,
+    frames: Iterable[Mapping[str, Any]] | None = None,
+    root: Path | None = None,
+    on_step: Callable[[str], None] = lambda _m: None,
 ) -> tuple[Path | None, list[Highlight]]:
+    """frames 는 경기 타임라인 (리플레이 녹화의 용·바론 표시용, 없어도 됨)."""
     kills, objectives, champions = read_moments(session_dir)
     if me not in champions:
         raise ValueError(f"'{me}' 이(가) 킬 기록에 없음. 가능한 챔피언: {', '.join(sorted(champions))}")  # fmt: skip
-    if timeline is not None:
-        objectives = timeline_objectives(timeline)
+    if frames is not None:
+        objectives = timeline_objectives(frames)
     line = SessionTimeline.load(session_dir)
     picked, spans = [], []
     for h in pick_top(find_highlights(kills, objectives, me), top):
@@ -230,8 +252,8 @@ def build(
     if ffmpeg is None:
         raise RuntimeError("FFmpeg 를 찾지 못함")
     video = next(session_dir.glob("video.*"))
-    out = artifact_root() / OUT_DIR / session_dir.name
-    result = make_video(video, spans, out, ffmpeg)
+    out = (root or artifact_root()) / OUT_DIR / session_dir.name
+    result = make_video(video, spans, out, ffmpeg, on_step)
     rows = [
         {"file": f"clip_{i:02d}.mp4", "title": h.title, "start_game_ms": h.start_ms,
          "end_game_ms": h.end_ms, "score": h.score}
@@ -252,7 +274,10 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--timeline", type=Path, help="경기 타임라인 json (용·바론 표시용)")
     a = p.parse_args(argv)
     session_dir = artifact_root() / "recordings" / a.session
-    out, items = build(session_dir, a.me, top=a.top, timeline=a.timeline)
+    frames = None
+    if a.timeline:
+        frames = json.loads(a.timeline.read_text(encoding="utf-8"))["frames"]
+    out, items = build(session_dir, a.me, top=a.top, frames=frames)
     for h in items:
         print(f"{h.title} (점수 {h.score})")
     print(out or "하이라이트로 고를 장면이 없음")

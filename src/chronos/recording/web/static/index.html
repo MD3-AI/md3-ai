@@ -172,7 +172,7 @@ select{height:34px;padding:0 30px 0 10px;border-radius:9px;border:1px solid var(
 select:focus{border-color:var(--accent)}
 select:disabled{opacity:.45;cursor:not-allowed}
 .rp-grid{display:grid;grid-template-columns:2fr 1.4fr .8fr .8fr auto;gap:10px;align-items:end}
-.rp-grid input[type=text],.rp-grid input[type=number]{height:34px;padding:0 10px;border-radius:9px;border:1px solid var(--border-2);background:var(--surface-2);outline:none;width:100%}
+.field input[type=text],.field input[type=number]{height:34px;padding:0 10px;border-radius:9px;border:1px solid var(--border-2);background:var(--surface-2);outline:none;width:100%;color:inherit;font:inherit}
 .rp-grid input:focus{border-color:var(--accent)}
 .vw-grid{grid-template-columns:3fr 1fr auto}
 .rp-state{margin-top:12px;font-size:13px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
@@ -892,6 +892,9 @@ async function openDrawer(id) {
   ].map(([k, v]) => `<div class="stat"><div class="k">${k}</div><div class="v">${v}</div></div>`).join("")}</div>
   ${d.match_id ? "" : `<div class="note" style="margin-top:10px">경기 ID 는 경기가 끝난 뒤 LCU / Riot API 로 연결합니다 (처리 단계).</div>`}</div>`);
 
+  // 하이라이트 (내용은 loadHighlights 가 채운다)
+  if (!d.recording) body.push(`<div class="sec"><h4>하이라이트</h4><div id="hl-box" class="faint">불러오는 중…</div></div>`);
+
   // 리플레이 시야
   if (d.replay) {
     const rp = d.replay, fc = rp.fog_check;
@@ -938,11 +941,56 @@ async function openDrawer(id) {
   body.push(`<div class="sec"><h4>형식 검사</h4>${d.recording ? `<div class="note">녹화가 끝나면 검사합니다.</div>` : d.problems.length ? `<div class="list">${d.problems.map((p) => `<div class="li bad">${esc(p)}</div>`).join("")}</div>` : `<div class="pass">✓ 형식 v0.1 규칙을 모두 지킵니다</div>`}</div>`);
   $("#d-body").innerHTML = body.join("");
   drawBars(ins);
+  if (!d.recording) loadHighlights(id);
   const fogAnswer = async (yes) => {
     try { const r = await api(`/api/sessions/${id}/fog`, {method: "POST", body: {confirmed: yes}}); toast(`시야 기록: ${MODE_KO[r.capture_mode] || r.capture_mode}`, "ok"); openDrawer(id); loadSessions(); }
     catch (e) { toast(e.message, "err"); }
   };
   if ($("#fog-yes")) { $("#fog-yes").onclick = () => fogAnswer(true); $("#fog-no").onclick = () => fogAnswer(false); }
+}
+let hlPoll = null;
+async function loadHighlights(id) {
+  clearTimeout(hlPoll);
+  let o, st;
+  try { [o, st] = await Promise.all([api(`/api/sessions/${id}/highlights`), api("/api/highlights/status")]); }
+  catch (e) { if (selected === id && $("#hl-box")) $("#hl-box").textContent = e.message; return; }
+  if (selected !== id || !$("#hl-box")) return;
+  if (!o.champions.length) { $("#hl-box").textContent = "킬 기록이 없어 만들 수 없습니다."; return; }
+  const made = o.made, pick = made ? made.champion : o.guess;
+  $("#hl-box").className = "";
+  $("#hl-box").innerHTML = `<div style="display:flex;gap:8px;align-items:end;flex-wrap:wrap">
+      <div class="field" style="flex:1;min-width:150px"><label for="hl-me">내 챔피언${o.guess ? "" : " (자동으로 못 찾음, 골라 주세요)"}</label><select id="hl-me"><option value="">— 선택 —</option>${o.champions.map((c) => `<option ${c === pick ? "selected" : ""}>${esc(c)}</option>`).join("")}</select></div>
+      <div class="field" style="width:90px"><label for="hl-top">최대 장면</label><input type="number" id="hl-top" min="1" max="20" value="6"></div>
+      <button class="btn" id="hl-go">${made ? "다시 만들기" : "하이라이트 만들기"}</button></div>
+    <div id="hl-state" style="margin-top:10px"></div>
+    ${made ? `<div class="list" style="margin-top:10px">${made.clips.map((c) => `<div class="li"><div>${esc(c.title)}</div></div>`).join("")}</div>
+      <div style="display:flex;gap:8px;margin-top:10px"><button class="btn sm" id="hl-play">재생</button><button class="btn sm ghost" id="hl-folder">폴더</button></div>` : ""}
+    <div class="note" style="margin-top:10px">내가 킬이나 도움을 올린 교전 중 멀티킬, 3명 이상, 용·바론 싸움을 고릅니다. 영상에 다른 플레이어 닉네임이 보이니 공유하지 마세요.</div>`;
+  $("#hl-go").onclick = async () => {
+    const champion = $("#hl-me").value;
+    if (!champion) { toast("내 챔피언을 골라 주세요", "err"); return; }
+    $("#hl-go").disabled = true;
+    try { await api(`/api/sessions/${id}/highlights`, {method: "POST", body: {champion, top: Number($("#hl-top").value) || 6}}); pollHighlights(id, true); }
+    catch (e) { toast(e.message, "err"); $("#hl-go").disabled = false; }
+  };
+  const open = (play) => api(`/api/sessions/${id}/highlights/open`, {method: "POST", body: {play}}).then((r) => { if (r.result !== "opened") toast(r.result); }).catch((e) => toast(e.message, "err"));
+  if (made) { $("#hl-play").onclick = () => open(true); $("#hl-folder").onclick = () => open(false); }
+  if (st.running) pollHighlights(id, st.job.session_id === id);
+}
+async function pollHighlights(id, mine) {
+  clearTimeout(hlPoll);
+  let st;
+  try { st = await api("/api/highlights/status"); } catch (e) { hlPoll = setTimeout(() => pollHighlights(id, mine), 3000); return; }
+  if (selected !== id || !$("#hl-state")) return;
+  const j = st.job || {};
+  $("#hl-go").disabled = st.running;
+  if (st.running) {
+    $("#hl-state").innerHTML = mine ? `<span class="badge b-rec">만드는 중</span> <span class="muted">${esc(j.step)}</span>` : `<span class="muted">다른 녹화의 하이라이트를 만드는 중입니다</span>`;
+    hlPoll = setTimeout(() => pollHighlights(id, mine), 1500);
+  } else if (!mine) $("#hl-state").innerHTML = "";
+  else if (j.state === "done") { toast(`하이라이트 완성 · 장면 ${j.clips}개`, "ok"); loadHighlights(id); }
+  else if (j.state === "empty") $("#hl-state").innerHTML = `<span class="badge b-warn">장면 없음</span> <span class="muted">기준에 맞는 장면이 없습니다</span>`;
+  else if (j.state === "failed") $("#hl-state").innerHTML = `<span class="badge b-bad">실패</span> <span class="muted">${esc(j.error)}</span>`;
 }
 function drawBars(ins) {
   const c = $("#d-bars"); if (!c) return;

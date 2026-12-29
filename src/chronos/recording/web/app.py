@@ -36,6 +36,15 @@ class WindowStart(BaseModel):
     minutes: float | None = Field(default=None, gt=0, le=240)
 
 
+class HighlightStart(BaseModel):
+    champion: str = Field(min_length=1, max_length=40)
+    top: int = Field(default=6, ge=1, le=20)
+
+
+class HighlightOpen(BaseModel):
+    play: bool = True
+
+
 class FogAnswer(BaseModel):
     confirmed: bool
 
@@ -187,6 +196,22 @@ def create_app(
     @app.post("/api/window/folder", dependencies=api)
     def window_folder() -> dict[str, Any]:
         return {"result": service.open_window_folder()}
+
+    @app.get("/api/highlights/status", dependencies=api)
+    def highlight_status() -> dict[str, Any]:
+        return service.highlight_status()
+
+    @app.get("/api/sessions/{sid}/highlights", dependencies=api)
+    def highlight_options(sid: str) -> dict[str, Any]:
+        return service.highlight_options(sid)
+
+    @app.post("/api/sessions/{sid}/highlights", dependencies=api)
+    def highlight_start(sid: str, body: HighlightStart) -> dict[str, Any]:
+        return service.start_highlights(sid, body.champion, body.top)
+
+    @app.post("/api/sessions/{sid}/highlights/open", dependencies=api)
+    def highlight_open(sid: str, body: HighlightOpen) -> dict[str, Any]:
+        return {"result": service.open_highlights(sid, play=body.play)}
 
     @app.post("/api/sessions/{sid}/fog", dependencies=api)
     def fog(sid: str, body: FogAnswer) -> dict[str, Any]:
