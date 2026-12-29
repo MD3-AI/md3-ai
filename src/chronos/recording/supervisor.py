@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import platform
 import shutil
@@ -59,6 +60,7 @@ class AutoRecorder:
     make_core: Callable[[], CoreLike]
     start_after: int = 2
     stop_after: int = 5
+    retry_after: int = 30  # 자동 시작이 실패하면 이만큼(초) 쉬고 다시 해 본다
     # True 를 돌려주면 자동 시작하지 않는다 (리플레이 모드 녹화 중·리플레이 화면).
     # 2026-12-24: 리플레이 하나가 본인 게임으로 잘못 자동 녹화된 일이 있었다.
     blocked: Callable[[], bool] | None = None
@@ -69,6 +71,7 @@ class AutoRecorder:
     manual: bool = False  # 수동으로 켠 녹화는 자동 종료하지 않음
     _playing_streak: int = 0
     _gone_streak: int = 0
+    _retry_wait: int = 0
     # 게임 중에 사람이 멈추면, 그 게임이 끝날 때까지 자동으로 다시 켜지 않는다
     hold_until_game_ends: bool = False
     _lock: threading.Lock = field(default_factory=threading.Lock)
@@ -78,9 +81,17 @@ class AutoRecorder:
         return self.core is not None
 
     def _start(self, manual: bool) -> Path:
-        self.core = self.make_core()
+        core = self.make_core()
+        self.core = core
         self.manual = manual
-        path = self.core.start()
+        try:
+            path = core.start()
+        except Exception:
+            # 시작 못 했는데 '녹화 중'으로 남으면 다음 게임 자동 녹화가 막힌다 (2026-12-29 실제 발생)
+            self.core = None
+            with contextlib.suppress(Exception):  # 원래 실패 이유를 가리지 않게
+                core.stop(aborted=True)
+            raise
         self.on_log(f"녹화 시작 ({'수동' if manual else '자동'}): {path.name}")
         return path
 
@@ -113,18 +124,26 @@ class AutoRecorder:
         self._gone_streak = self._gone_streak + 1 if new is GameState.NO_GAME else 0
         if new is GameState.NO_GAME:
             self.hold_until_game_ends = False
+            self._retry_wait = 0
+        elif self._retry_wait > 0:
+            self._retry_wait -= 1
 
         if not self.auto:
             return new
         if (
             self.core is None
             and not self.hold_until_game_ends
+            and self._retry_wait == 0
             and self._playing_streak >= self.start_after
             and not (self.blocked is not None and self.blocked())
         ):
             with self._lock:
                 if self.core is None:
-                    self._start(manual=False)
+                    try:
+                        self._start(manual=False)
+                    except Exception:
+                        self._retry_wait = self.retry_after
+                        raise
         elif (
             self.core is not None
             and not self.manual

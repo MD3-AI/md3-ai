@@ -174,6 +174,7 @@ select:disabled{opacity:.45;cursor:not-allowed}
 .rp-grid{display:grid;grid-template-columns:2fr 1.4fr .8fr .8fr auto;gap:10px;align-items:end}
 .rp-grid input[type=text],.rp-grid input[type=number]{height:34px;padding:0 10px;border-radius:9px;border:1px solid var(--border-2);background:var(--surface-2);outline:none;width:100%}
 .rp-grid input:focus{border-color:var(--accent)}
+.vw-grid{grid-template-columns:3fr 1fr auto}
 .rp-state{margin-top:12px;font-size:13px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
 .mode-tag{font-size:11px;color:var(--faint);margin-left:6px}
 .note{font-size:12px;color:var(--faint);line-height:1.5;padding:10px 12px;border-radius:9px;background:var(--surface-2);border:1px dashed var(--border-2)}
@@ -294,6 +295,19 @@ select:disabled{opacity:.45;cursor:not-allowed}
     <section class="card span-3">
       <div class="card-h"><h2>공식 이벤트</h2><span class="sub">이름 → 챔피언</span></div>
       <div class="feed" id="feed"><div class="empty">녹화 중 이벤트가 여기에 쌓입니다</div></div>
+    </section>
+
+    <!-- 영상 창 녹화 -->
+    <section class="card span-12" id="vw-card">
+      <div class="card-h"><h2>영상 창 녹화</h2><span class="sub">게임이 아닌 창 하나(동영상 등) · 고른 창만 · 소리 없음</span>
+        <div class="right"><button class="btn sm ghost" id="vw-folder">저장 폴더</button><button class="btn sm" id="vw-load">창 목록 불러오기</button></div></div>
+      <div class="rp-grid vw-grid">
+        <div class="field"><label for="vw-win">녹화할 창</label><select id="vw-win"><option value="">— 먼저 불러오기 —</option></select></div>
+        <div class="field"><label for="vw-min">길이 (분, 비우면 직접 종료)</label><input type="number" id="vw-min" min="0.5" max="240" step="0.5"></div>
+        <button class="btn" id="vw-go">영상 녹화 시작</button>
+      </div>
+      <div class="rp-state" id="vw-state"></div>
+      <div class="note" style="margin-top:12px">유튜브는 <b>영상 탭을 따로 떼어 새 창으로</b> 띄운 뒤 고르세요 — 이 화면과 같은 창의 탭이면 탭을 바꿀 때 바뀐 화면이 찍힙니다. 다른 창이 위를 덮는 것은 괜찮지만 최소화하면 화면이 멈춥니다. 게임이 시작되면 이 녹화를 저장하고 게임 자동 녹화로 바꿉니다. 게임 녹화 목록에는 섞이지 않고 따로 저장됩니다. 남의 영상은 허락 없이 학습에 쓰거나 공유하지 마세요.</div>
     </section>
 
     <!-- 리플레이 녹화 -->
@@ -567,6 +581,7 @@ function renderStatus() {
   $("#kpis").classList.toggle("ended", ended);
   $("#kpis").innerHTML = kpis.map(([k, v, s, c]) => `<div class="kpi ${c}"><div class="k">${k}</div><div class="v">${v}</div><div class="s">${s}</div></div>`).join("");
 
+  renderWindow();
   // 보관 현황 (상단)
   if (S.log_seq > logSeq) pollLogs();
 }
@@ -958,6 +973,40 @@ $("#d-delete").onclick = async () => {
   catch (e) { toast(e.message, "err"); }
 };
 
+// ---------------------------------------------------------------- 영상 창 녹화
+$("#vw-load").onclick = async () => {
+  try {
+    const ws = await api("/api/window/list"), before = $("#vw-win").value;
+    $("#vw-win").innerHTML = ws.length ? ws.map((w) => `<option value="${w.hwnd}" ${w.minimized ? "disabled" : ""}>${esc(w.title)} · ${esc(w.exe)}${w.minimized ? " · 최소화됨" : ""}</option>`).join("") : `<option value="">녹화할 수 있는 창이 없습니다</option>`;
+    if (ws.some((w) => String(w.hwnd) === before && !w.minimized)) $("#vw-win").value = before;
+  } catch (e) { toast(e.message, "err"); }
+};
+$("#vw-folder").onclick = () => api("/api/window/folder", {method: "POST"}).then((r) => { if (r.result !== "opened") toast(r.result); }).catch((e) => toast(e.message, "err"));
+let vwBusy = false, vwWas = false;
+$("#vw-go").onclick = async () => {
+  const stopping = S && S.window && S.window.running;
+  const hwnd = Number($("#vw-win").value), mins = $("#vw-min").value === "" ? null : Number($("#vw-min").value);
+  if (!stopping && !hwnd) return toast("녹화할 창을 먼저 고르세요", "err");
+  vwBusy = true; $("#vw-go").disabled = true;
+  try {
+    if (stopping) { const r = await api("/api/window/stop", {method: "POST"}); toast(`영상 녹화 종료 · ${r.status}`, r.status === "completed" ? "ok" : "err"); }
+    else { await api("/api/window/start", {method: "POST", body: {hwnd, minutes: mins}}); toast("영상 녹화 시작", "ok"); }
+    S = await api("/api/status");
+  } catch (e) { toast(e.message, "err"); }
+  vwBusy = false; if (S) renderStatus();
+};
+function renderWindow() {
+  const w = S.window, go = $("#vw-go");
+  go.textContent = w.running ? "영상 녹화 종료" : "영상 녹화 시작";
+  go.disabled = vwBusy || (!w.running && S.recording);
+  $("#vw-win").disabled = $("#vw-min").disabled = $("#vw-load").disabled = w.running;
+  if (w.running || vwWas) $("#bigbtn").disabled = w.running; // 바뀔 때만 (녹화 버튼 처리 중 상태를 건드리지 않게)
+  vwWas = w.running;
+  if (w.running) $("#vw-state").innerHTML = `<span class="badge b-rec">녹화 중</span> <b class="mono">${hms(w.elapsed_ms)}${w.limit_ms ? ` / ${hms(w.limit_ms)}` : ""}</b> <span class="muted">${esc(w.title)}</span>`;
+  else if (w.last) $("#vw-state").innerHTML = `<span class="badge ${w.last.status === "completed" ? "b-ok" : "b-warn"}">${w.last.status === "completed" ? "저장됨" : "불완전"}</span> <span class="mono">${esc(w.last.id)}</span> <span class="muted">${hms(w.last.duration_ms)} · ${fmtBytes(w.last.size_bytes)} · ${esc(w.last.reason)}</span>${w.last.warnings.length ? ` <span class="faint">${esc(w.last.warnings.join(" / "))}</span>` : ""}`;
+  else $("#vw-state").innerHTML = "";
+}
+
 // ---------------------------------------------------------------- 리플레이 녹화
 const TEAM_KO = {blue: "블루", red: "레드"};
 const MAP_KO = {11: "소환사의 협곡", 12: "칼바람 나락"};
@@ -1018,7 +1067,7 @@ async function pollReplay() {
 
 // ---------------------------------------------------------------- 관제 종료
 $("#app-exit").onclick = async () => {
-  const rec = S && S.recording;
+  const rec = S && (S.recording || S.window.running);
   const ok = await confirmBox("녹화 관제 종료", rec
     ? "지금 녹화 중입니다. 녹화를 끝내고 저장한 뒤 관제를 끕니다."
     : "백그라운드에서 돌고 있는 녹화 관제를 끕니다. 자동 녹화도 멈춥니다.", "관제 종료");

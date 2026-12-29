@@ -34,6 +34,7 @@ from chronos.recording.supervisor import (
     session_detail,
     session_insights,
 )
+from chronos.recording.window_capture import WindowInfo, WindowRecorder, list_windows
 
 SESSION_ID_RE = re.compile(r"^rec_[A-Za-z0-9_]+$")
 ENCODERS = ("h264_nvenc", "h264_qsv", "libx264")
@@ -96,6 +97,7 @@ class RecorderService:
         lcu_factory: Callable[[], Any] | None = None,
         replay_factory: Callable[[Any, Callable[[str], None]], Any] | None = None,
         replay_screen: Callable[[], bool] | None = None,
+        windows: Callable[[], list[WindowInfo]] | None = None,
     ) -> None:
         self.store = store
         self.demo = demo
@@ -137,6 +139,16 @@ class RecorderService:
         self._replay_thread: threading.Thread | None = None
         self._replay_job: dict[str, Any] | None = None
         self._replay_screen_warned = False
+        # 영상 창 녹화 (게임이 아닌 창 하나를 사람이 골라 찍음, 게임 세션과 따로 저장)
+        if windows is None:
+            windows = list_windows
+            if demo:
+                from chronos.recording.demo import demo_windows
+
+                windows = demo_windows
+        self.window = WindowRecorder(
+            store, self._make_window_capture, windows=windows, log=self.log
+        )
         self.rec = AutoRecorder(
             fetch=self._fetch,
             make_core=self._make_core,
@@ -147,6 +159,10 @@ class RecorderService:
             "관제 서비스 시작" + (" (데모: 가짜 게임이 곧 시작됩니다)" if demo else "")
         )
         self.recover_orphans()
+        if stale := self.window.recover():
+            self.log(
+                f"중간에 끊긴 영상 창 녹화 {len(stale)}개를 '불완전'으로 정리", "warn"
+            )
         if not demo and sys.platform == "win32":
             self._auto_pick_encoder()
 
@@ -259,6 +275,23 @@ class RecorderService:
         )
         return core
 
+    def _make_window_capture(
+        self, win: WindowInfo, out: Path, log: Path, clock: Callable[[], int]
+    ) -> tuple[Any, dict[str, Any]]:
+        """영상 창 녹화용 캡처와 info.json 에 남길 영상 설정."""
+        s = self.settings
+        if self.demo:
+            from chronos.recording.demo import DemoCapture
+
+            return DemoCapture(out, log, clock), {"encoder": "demo", "max_fps": s.fps}
+        from chronos.recording.ffmpeg_capture import CaptureConfig, FfmpegCapture
+
+        cfg = CaptureConfig(
+            fps=s.fps, encoder=s.encoder, hwnd=win.hwnd, draw_mouse=False
+        )
+        cap = FfmpegCapture(cfg, out, log, clock)
+        return cap, {"encoder": s.encoder, "max_fps": s.fps}
+
     # ---------------------------------------------------------------- 감시 스레드
     def start_watch(self, interval_s: float = 1.0) -> None:
         def loop() -> None:
@@ -269,10 +302,11 @@ class RecorderService:
         self._watch_thread.start()
 
     def tick(self) -> None:
-        try:
-            self.rec.tick()
-        except Exception as e:  # noqa: BLE001 — 감시는 멈추지 않고 로그만 남긴다
-            self.log(f"감시 오류: {type(e).__name__}: {e}", "error")
+        for step in (self.window.tick, self.rec.tick):
+            try:
+                step()
+            except Exception as e:  # noqa: BLE001 — 감시는 멈추지 않고 로그만 남긴다
+                self.log(f"감시 오류: {type(e).__name__}: {e}", "error")
 
     def prepare_exit(self) -> dict[str, Any]:
         """관제 종료 버튼: 녹화 중이면 정상 종료(저장)하고, 리플레이 녹화 중이면 막는다."""
@@ -285,6 +319,8 @@ class RecorderService:
             session = self.rec.stop()
             saved = session.session_id
             self.log(f"관제 종료 전에 녹화를 끝내고 저장: {saved}")
+        if window_saved := self.window.stop("관제 종료"):
+            saved = saved or window_saved["id"]
         self.log("관제 종료 요청", "warn")
         return {"stopping": True, "saved_session": saved}
 
@@ -292,11 +328,13 @@ class RecorderService:
         self._stop_flag.set()
         if self.rec.recording:
             self.rec.stop(aborted=True)
+        self.window.stop("관제 종료")
 
     # ---------------------------------------------------------------- 녹화
     def start_recording(self) -> str:
         if self.rec.recording:
             raise RuntimeError("이미 녹화 중")
+        self._need_no_window_recording()
         try:
             path = self.rec.start_manual()
         except Exception as e:
@@ -310,6 +348,35 @@ class RecorderService:
             raise RuntimeError("녹화 중이 아님")
         session = self.rec.stop()
         return {"session_id": session.session_id, "status": session.status.value}
+
+    # ---------------------------------------------------------------- 영상 창 녹화
+    def _need_no_window_recording(self) -> None:
+        if self.window.running:
+            raise RuntimeError("영상 창 녹화 중입니다. 먼저 영상 창 녹화를 끝내세요")
+
+    def window_list(self) -> list[dict[str, Any]]:
+        return [asdict(w) for w in self.window.windows()]
+
+    def start_window(self, hwnd: int, minutes: float | None = None) -> dict[str, Any]:
+        if self.rec.recording:
+            raise RuntimeError("게임 녹화 중에는 영상 창을 녹화할 수 없습니다")
+        if self.replay_running():
+            raise RuntimeError("리플레이 녹화 중에는 영상 창을 녹화할 수 없습니다")
+        try:
+            self.window.start(hwnd, minutes)
+        except Exception as e:
+            self.log(f"영상 창 녹화 시작 실패: {type(e).__name__}: {e}", "error")
+            raise
+        return self.window.status()
+
+    def stop_window(self) -> dict[str, Any]:
+        last = self.window.stop()
+        if last is None:
+            raise RuntimeError("영상 창 녹화 중이 아님")
+        return last
+
+    def open_window_folder(self) -> str:
+        return self._open(self.window.base)
 
     def restart_demo_game(self) -> None:
         if self.demo_game is None:
@@ -401,6 +468,7 @@ class RecorderService:
             "auto": self.rec.auto,
             "live": live,
             "last": last,
+            "window": self.window.status(),
             "uptime_s": time.time() - self.started_at,
             "log_seq": self._log_seq,
         }
@@ -441,7 +509,11 @@ class RecorderService:
 
     # ---------------------------------------------------------------- 리플레이 모드
     def _auto_blocked(self) -> bool:
-        """자동 녹화를 막을 때: 리플레이 모드 녹화 중이거나 리플레이 화면이 열려 있음."""
+        """자동 녹화를 막을 때: 리플레이 모드 녹화 중이거나 리플레이 화면이 열려 있음.
+
+        자동 녹화를 막 시작하려는 순간에만 불린다. 영상 창 녹화는 막지 않고 비켜 준다:
+        본인 게임 녹화가 먼저이고, 두 개를 같이 찍으면 게임이 끊길 수 있다.
+        """
         if self.replay_running():
             return True
         if self._replay_screen is not None and self._replay_screen():
@@ -453,6 +525,8 @@ class RecorderService:
                 )
             return True
         self._replay_screen_warned = False
+        if self.window.stop("게임이 시작돼 게임 녹화로 바꿈"):
+            self.log("게임이 시작돼 영상 창 녹화를 저장하고 끝냈습니다", "warn")
         return False
 
     def _lcu(self) -> Any:
@@ -517,6 +591,7 @@ class RecorderService:
             raise RuntimeError("화면 녹화 중에는 리플레이 녹화를 시작할 수 없습니다")
         if self.replay_running():
             raise RuntimeError("이미 리플레이 녹화 중")
+        self._need_no_window_recording()
         if start_s < 0 or (minutes is not None and not 0 < minutes <= 120):
             raise ValueError("시작 시각은 0 이상, 길이는 0~120분")
         lcu = self._lcu()
@@ -605,7 +680,10 @@ class RecorderService:
         self.log(f"세션 삭제: {sid}", "warn")
 
     def open_folder(self, sid: str | None = None) -> str:
-        folder = self._dir(sid) if sid else self.store / "recordings"
+        return self._open(self._dir(sid) if sid else self.store / "recordings")
+
+    @staticmethod
+    def _open(folder: Path) -> str:
         folder.mkdir(parents=True, exist_ok=True)
         if sys.platform == "win32":
             os.startfile(folder)  # type: ignore[attr-defined]

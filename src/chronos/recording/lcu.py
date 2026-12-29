@@ -171,6 +171,12 @@ class LcuClient:
             )
         return out
 
+    def timeline(self, game_id: int) -> tuple[float, list[dict[str, Any]]]:
+        """(경기 길이 초, 타임라인 frames). 킬 시각·위치·참가자 번호가 있고 이름은 없다."""
+        game = self.get(f"/lol-match-history/v1/games/{game_id}")
+        data = self.get(f"/lol-match-history/v1/game-timelines/{game_id}")
+        return float(game["gameDuration"]), list(data["frames"])
+
     def map_id(self, game_id: int) -> int | None:
         """경기 맵 번호 (11 = 소환사의 협곡, 12 = 칼바람 나락)."""
         try:

@@ -42,6 +42,7 @@ class CaptureConfig:
     fps: int = 60
     source: str = "wgc"  # "wgc" (게임 창, gfxcapture) | "ddagrab" (모니터 전체)
     window_exe: str = "League of Legends.exe"  # wgc 가 찾을 게임 실행 파일 (정규식)
+    hwnd: int | None = None  # 창 번호로 고른 창 (window_exe 대신, 영상 창 녹화용)
     encoder: str = "h264_nvenc"  # GPU PC 시험 기준. 없으면 libx264
     output_idx: int = 0  # 몇 번째 모니터
     region: tuple[int, int, int, int] | None = (
@@ -129,6 +130,17 @@ def pick_encoder(
 
 
 def _source_filter(cfg: CaptureConfig) -> str:
+    if cfg.source == "wgc" and cfg.hwnd is not None:
+        # 사람이 고른 창. 크기가 홀수면 H.264 로 못 만들어 짝수로 내리고(-2),
+        # 녹화 중 창 크기가 바뀌면 처음 크기에 비율을 지켜 맞춘다.
+        return ":".join(
+            [
+                f"gfxcapture=hwnd={cfg.hwnd}",
+                f"max_framerate={cfg.fps}",
+                f"capture_cursor={int(cfg.draw_mouse)}",
+                "width=-2:height=-2:resize_mode=scale_aspect",
+            ]
+        )
     if cfg.source == "wgc":
         # 게임 창 전체 (region 은 쓰지 않는다: 전체 화면 게임이면 모니터 영역과 같다)
         return ":".join(
@@ -183,6 +195,9 @@ def build_command(ffmpeg: str, cfg: CaptureConfig, out_path: Path) -> list[str]:
     # (+faststart 는 끝날 때 파일 전체를 다시 써야 해서 종료가 늦고, 끊기면 통째로 못 연다)
     cmd += ["-g", str(cfg.fps)]
     cmd += ["-an", "-movflags", "+frag_keyframe+empty_moov+default_base_moof"]
+    if cfg.hwnd is not None:
+        # 멈춘 화면에서는 강제 종료하게 되므로(window_capture 참고) 모아 두지 않고 바로 디스크에 쓴다
+        cmd += ["-flush_packets", "1"]
     cmd += [str(out_path)]
     return cmd
 
@@ -337,6 +352,11 @@ class FfmpegCapture:
             self.sleep(self.startup_check_s)
             if self._proc.poll() is not None:
                 self._log.close()
+                if self.cfg.hwnd is not None:  # 고른 창 말고는 절대 찍지 않는다
+                    raise RuntimeError(
+                        "고른 창을 녹화하지 못함: 창이 닫혔거나 이 PC 가 창 캡처(WGC)를 "
+                        "못 씀 (ffmpeg.log 확인)"
+                    )
                 if not self.cfg.allow_monitor_fallback:
                     raise RuntimeError(
                         "게임 창 캡처(WGC) 시작 실패: 롤 창이 없거나 이 PC 가 WGC 를 못 씀. "

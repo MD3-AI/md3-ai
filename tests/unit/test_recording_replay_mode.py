@@ -445,3 +445,77 @@ def test_dead_champion_switches_to_directed_camera_and_back(tmp_path):
         "카메라 고정이" in w for w in r.warnings
     )  # 사망은 '풀림' 으로 세지 않음
     assert load_session(r.session_dir).status.value == "completed"
+
+
+def test_run_clips_opens_once_and_makes_one_session_per_clip(tmp_path):
+    from chronos.recording.replay_plan import Clip
+
+    game = FakeGame(length=60.0)
+    game.render_state["cameraPosition"] = {"x": 100.4, "y": 1900.0, "z": 200.6}
+    rec, fogs = _recorder(tmp_path, game, fog_seen="red")
+    rec.log = lambda _m: None
+
+    def finish(*_a, **_k):  # 구간 끝에서도 게임이 녹화 파일을 닫는다
+        if game.recording and game.time >= game.rec_end:
+            from pathlib import Path
+
+            Path(game.rec_dir, "16-24_KR-42_01.webm").write_bytes(b"fake")
+            game.recording = False
+
+    real = game.transport
+
+    def transport(method, url, headers, body):
+        data = json.loads(body) if body else {}
+        if url.endswith("/replay/recording") and data.get("recording"):
+            game.rec_end = data["endTime"]
+        finish()
+        return real(method, url, headers, body)
+
+    rec.api = ReplayApi(transport=transport)
+    clips = [Clip("fight_001", 6, 20.0, 26.0), Clip("fight_002", 6, 10.0, 14.0, False)]
+    out = rec.run_clips(42, clips)
+    assert rec.lcu.calls == ["download", "watch"]  # 한 번만 연다
+    assert fogs == ["red", "again:red", "red", "again:red", "closed"]
+    assert [r.status for _, r in out] == ["completed", "completed"]
+    assert len({r.session_dir for _, r in out}) == 2
+    s = load_session(out[1][1].session_dir)  # 되감아 찍은 두 번째 구간
+    assert (s.replay.record_start_game_s, s.replay.record_end_game_s) == (10.0, 14.0)
+    path = (out[1][1].session_dir / "camera_path.jsonl").read_text().splitlines()
+    assert json.loads(path[0]) | {"t_ms": 0, "game_time_ms": 0} == {
+        "t_ms": 0, "game_time_ms": 0, "x": 100, "z": 201, "following": True}  # fmt: skip
+
+
+def test_run_clips_retries_failed_clip_once(tmp_path):
+    from chronos.recording.replay_plan import Clip
+
+    rec, fogs = _recorder(tmp_path, FakeGame())
+    tries = []
+
+    def broken(*a, **_k):
+        tries.append(a)
+        raise RuntimeError("튕김")
+
+    rec._record = broken
+    clip = Clip("fight_001", 6, 1.0, 5.0)
+    assert rec.run_clips(42, [clip]) == [(clip, None)]
+    assert len(tries) == 2 and fogs == ["closed"] * 3
+
+
+def test_camera_that_never_moves_is_locked_again(tmp_path):
+    """선택 이름은 맞는데 카메라가 우물에 멈춰 있던 일 (2026-12-29 실제로 겪음)."""
+    game = FakeGame(length=30.0)
+    game.render_state["cameraPosition"] = {"x": 14309, "y": 1912, "z": 13230}
+    real_tick = game.tick
+
+    def tick(s):
+        real_tick(s)
+        if game.keys.count("S") >= 2 and not game.paused:  # 다시 붙인 뒤로는 따라간다
+            game.render_state["cameraPosition"]["x"] = 14309 - game.time * 100
+
+    game.tick = tick
+    rec, _ = _recorder(tmp_path, game)
+    r = rec.run(42)
+    lines = map(json.loads, (r.session_dir / "game_events.jsonl").read_text(encoding="utf-8").splitlines())  # fmt: skip
+    still = [x for x in lines if x["kind"] == "camera"]
+    assert [x["payload"]["reason"] for x in still] == ["still"]
+    assert still[0]["game_time_ms"] <= 8_000

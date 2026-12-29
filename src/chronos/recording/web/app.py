@@ -31,6 +31,11 @@ class ReplayStart(BaseModel):
     minutes: float | None = Field(default=None, gt=0, le=120)
 
 
+class WindowStart(BaseModel):
+    hwnd: int = Field(gt=0)
+    minutes: float | None = Field(default=None, gt=0, le=240)
+
+
 class FogAnswer(BaseModel):
     confirmed: bool
 
@@ -166,6 +171,22 @@ def create_app(
         return service.start_replay(
             body.game_id, body.follow, body.start_s, body.minutes
         )
+
+    @app.get("/api/window/list", dependencies=api)
+    def window_list() -> list[dict[str, Any]]:
+        return service.window_list()
+
+    @app.post("/api/window/start", dependencies=api)
+    def window_start(body: WindowStart) -> dict[str, Any]:
+        return service.start_window(body.hwnd, body.minutes)
+
+    @app.post("/api/window/stop", dependencies=api)
+    def window_stop() -> dict[str, Any]:
+        return service.stop_window()
+
+    @app.post("/api/window/folder", dependencies=api)
+    def window_folder() -> dict[str, Any]:
+        return {"result": service.open_window_folder()}
 
     @app.post("/api/sessions/{sid}/fog", dependencies=api)
     def fog(sid: str, body: FogAnswer) -> dict[str, Any]:

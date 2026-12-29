@@ -2,6 +2,8 @@
 
 from pathlib import Path
 
+import pytest
+
 from chronos.recording.supervisor import (
     AutoRecorder,
     GameState,
@@ -121,3 +123,41 @@ def test_stop_during_game_does_not_auto_restart_until_game_ends():
     rec.tick()
     rec.tick()
     assert rec.recording and len(cores) == 2  # 다음 게임은 다시 자동 녹화
+
+
+class BrokenCore(FakeCore):
+    def start(self):
+        raise RuntimeError("창 없음")
+
+
+def test_failed_manual_start_does_not_stay_recording():
+    """시작에 실패하면 '녹화 중'으로 남지 않고, 다음 게임은 자동으로 녹화된다."""
+    cores = [BrokenCore(0), FakeCore(1)]
+    made = list(cores)
+    rec = AutoRecorder(fetch=lambda: PLAYING, make_core=lambda: made.pop(0))
+    with pytest.raises(RuntimeError, match="창 없음"):
+        rec.start_manual()
+    assert not rec.recording and cores[0].stopped
+    rec.tick()
+    rec.tick()
+    assert rec.recording and cores[1].started
+
+
+def test_failed_auto_start_waits_before_retry():
+    """자동 시작이 실패해도 매초 새 세션 폴더를 만들지 않는다."""
+    made = []
+
+    def make():
+        made.append(BrokenCore(len(made)))
+        return made[-1]
+
+    rec = AutoRecorder(fetch=lambda: PLAYING, make_core=make, retry_after=5)
+    rec.tick()
+    with pytest.raises(RuntimeError):
+        rec.tick()
+    for _ in range(4):
+        rec.tick()
+    assert len(made) == 1
+    with pytest.raises(RuntimeError):
+        rec.tick()
+    assert len(made) == 2

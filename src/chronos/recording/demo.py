@@ -11,6 +11,7 @@ import time
 from typing import Any
 
 from chronos.recording.inputs import InputSnapshot
+from chronos.recording.window_capture import WindowInfo
 
 _CHAMPS = [
     ("Alpha", "CHAOS"),
@@ -88,6 +89,15 @@ class DemoGame:
             "events": {"Events": events},
             "gameData": {"gameTime": t},
         }
+
+
+def demo_windows() -> list[WindowInfo]:
+    """가짜 창 목록 (영상 창 녹화 카드 확인용)."""
+    return [
+        WindowInfo(101, "예시 동영상 - 브라우저", "browser.exe"),
+        WindowInfo(102, "예시 플레이어", "player.exe"),
+        WindowInfo(103, "최소화된 창", "notes.exe", minimized=True),
+    ]
 
 
 class DemoCapture:

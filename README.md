@@ -172,6 +172,7 @@ API와 `demo`는 `logs/analysis-YYYY-MM-DD.log`에 UTC 날짜 기준으로 실�
 - 브라우저에 녹화 관제가 열린다. 본인 게임이 시작되면 자동으로 녹화하고 끝나면 멈춘다(관전·리플레이 제외).
 - 인코더는 이 PC 에서 되는 것 중 게임 부담이 가장 적은 것(NVIDIA → CPU → Intel)을 자동으로 고른다.
 - 녹화 파일은 `artifacts\recordings\`(Git 제외)에 저장된다. 다른 플레이어 정보가 들어 있으니 공유·커밋하지 않는다.
+- 게임이 아닌 창(동영상 등)은 '영상 창 녹화' 카드에서 창을 골라 찍는다. 소리는 없고, `artifacts\window_recordings\`에 게임 녹화와 따로 저장된다. 남의 영상은 권리 확인 없이 학습·공유하지 않는다.
 - 화면만 미리 보려면 `start_recorder.bat --demo`(가짜 게임). WSL 터미널에서는 `scripts/windows/start_recorder.sh --demo`. 자세한 내용은 [녹화 방식 비교](docs/recording/CAPTURE_OPTIONS.md).
 
 ## 합성 경기 한 건 실행하기
