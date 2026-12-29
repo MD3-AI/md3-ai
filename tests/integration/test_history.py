@@ -132,6 +132,7 @@ def test_sparse_match_and_invalid_responses(monkeypatch):
     assert row["champion"] == "챔피언 미확인"
     for route in ("/history/KR_100/review", "/history"):
         info.pop("participants", None)
+        client.app.state.match_rows.clear()  # 받은 적 없는 경기로 되돌린다
         error = client.post(route, json=body)
         assert error.status_code == 502 and error.json()["detail"]
         assert "test-player" not in error.text and "fake-local-key" not in error.text
@@ -173,3 +174,28 @@ def test_korean_champion_name_and_fallback(monkeypatch):
 
     monkeypatch.setattr(history, "champion_names", offline)
     assert history.korean_name("MonkeyKing", "16.24.1.1") is None
+
+
+def test_old_matches_are_listed_and_not_requested_twice(monkeypatch):
+    monkeypatch.setenv("RIOT_API_ENABLED", "true")
+    monkeypatch.setenv("RIOT_API_KEY", "local-test-secret")
+    calls = []
+
+    def fetch(client, path):
+        calls.append(path)
+        if "by-riot-id" in path:
+            return {"puuid": "me"}
+        if "by-puuid" in path:
+            assert "start=200&" in path
+            return [f"KR_{i}" for i in range(6)]
+        return {"info": {"participants": [{"puuid": "me", "championName": "Ahri"}]}}
+
+    monkeypatch.setattr(history, "fetch", fetch)
+    client = TestClient(create_app())
+    body = {"riot_id": "A#KR1", "start": 200}
+    first = client.post("/history", json=body).json()
+    assert len(first["matches"]) == 5 and first["more"]
+    assert sum("/matches/KR_" in c for c in calls) == 5
+    assert client.post("/history", json=body).json() == first
+    assert sum("/matches/KR_" in c for c in calls) == 5
+    assert client.post("/history", json={**body, "start": 1000}).status_code == 422

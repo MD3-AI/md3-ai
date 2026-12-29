@@ -44,9 +44,13 @@ SAMPLES = [
 ]
 
 
+MAX_START = 995  # 5경기씩 최대 1,000경기
+REMEMBERED = 1000  # 서버가 켜져 있는 동안 기억할 경기 수
+
+
 class Search(BaseModel):
     riot_id: str = Field(min_length=3, max_length=64)
-    start: int = Field(default=0, ge=0, le=95, multiple_of=5)
+    start: int = Field(default=0, ge=0, le=MAX_START, multiple_of=5)
 
 
 def api_key():
@@ -166,6 +170,29 @@ def player(info, puuid):
     raise HTTPException(404, "선택한 경기에서 해당 플레이어를 찾지 못했습니다.")
 
 
+def remembered(app) -> dict:
+    if not hasattr(app.state, "match_rows"):
+        app.state.match_rows = {}
+    return app.state.match_rows
+
+
+def match_row(match, uid) -> dict:
+    """경기 하나에서 목록에 보여 줄 값만 뽑는다."""
+    info = match["info"]
+    p = player(info, uid)
+    version = str(info.get("gameVersion") or "")
+    return {
+        "game_version": version,
+        "champion": p.get("championName") or "챔피언 미확인",
+        "champion_ko": korean_name(p.get("championName"), version),
+        "win": p.get("win") if type(p.get("win")) is bool else None,
+        "duration": info.get("gameDuration"),
+        "kda": [counter(p, k) for k in ("kills", "deaths", "assists")],
+        "queue": {420: "솔로 랭크", 440: "자유 랭크"}.get(info.get("queueId"), "랭크"),
+        "date": info.get("gameStartTimestamp") or info.get("gameCreation"),
+    }
+
+
 @router.post("/history")
 def history(body: Search, request: Request):
     local = getattr(request.app.state, "local_playback", False) and is_local(request)
@@ -185,28 +212,23 @@ def history(body: Search, request: Request):
             isinstance(mid, str) and mid for mid in ids
         ):
             raise ValueError("invalid match list")
+        # 끝난 경기는 바뀌지 않으므로 다시 요청하지 않는다. 메모리에만 두고 저장하지 않는다
+        known = remembered(request.app)
         rows = []
         for mid in ids[:5]:
-            info = fetch(client, f"/lol/match/v5/matches/{mid}")["info"]
-            p = player(info, uid)
-            version = str(info.get("gameVersion") or "")
-            rows.append(
-                {
-                    "id": mid,
-                    "game_version": version,
-                    "playback": playback_kind(mid, version) if local else "desktop",
-                    "champion": p.get("championName") or "챔피언 미확인",
-                    "champion_ko": korean_name(p.get("championName"), version),
-                    "win": p.get("win") if type(p.get("win")) is bool else None,
-                    "duration": info.get("gameDuration"),
-                    "kda": [counter(p, k) for k in ("kills", "deaths", "assists")],
-                    "queue": {420: "솔로 랭크", 440: "자유 랭크"}.get(
-                        info.get("queueId"), "랭크"
-                    ),
-                    "date": info.get("gameStartTimestamp") or info.get("gameCreation"),
-                }
-            )
-    return {"sample": False, "matches": rows, "more": len(ids) > 5 and body.start < 95}
+            row = known.get((uid, mid))
+            if row is None:
+                row = match_row(fetch(client, f"/lol/match/v5/matches/{mid}"), uid)
+                while len(known) >= REMEMBERED:
+                    known.pop(next(iter(known)), None)
+                known[uid, mid] = row
+            kind = playback_kind(mid, row["game_version"]) if local else "desktop"
+            rows.append({"id": mid, **row, "playback": kind})
+    return {
+        "sample": False,
+        "matches": rows,
+        "more": len(ids) > 5 and body.start < MAX_START,
+    }
 
 
 def review_events(frames, pid):

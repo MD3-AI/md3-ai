@@ -215,7 +215,7 @@ td .note{display:block}
   <section id="gameList" hidden><h2 style="font-size:21px;margin-bottom:8px">최근 경기</h2>
    <div class="scroll"><table><thead><tr><th scope="col">결과</th><th scope="col">챔피언</th><th scope="col">킬 / 데스 / 도움</th><th scope="col">경기</th><th scope="col">분석</th></tr></thead><tbody id="rows"></tbody></table></div>
   </section>
-  <div class="group"><button class="btn small" id="more" type="button" hidden>이전 경기 더 보기</button><p class="status" id="gamesStatus" role="status"></p></div>
+  <div class="group"><button class="btn" id="more" type="button" hidden>이전 경기 20개 더 보기</button><p class="status" id="gamesStatus" role="status"></p></div>
   <p class="note">영상이 없는 경기는 경기 기록으로만 분석합니다. 화면에 보인 체력과 인원은 영상이 있어야 알 수 있습니다.</p>
  </main>
 </section>
@@ -255,7 +255,7 @@ async function api(path,body){
  const r=await fetch(path,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{});
  let data;
  try{data=await r.json()}catch{throw Error('서버 응답을 읽지 못했습니다 (HTTP '+r.status+').')}
- if(!r.ok)throw Error(typeof data.detail==='string'?data.detail:'요청을 처리하지 못했습니다. 입력한 내용을 확인하세요.');
+ if(!r.ok)throw Object.assign(Error(typeof data.detail==='string'?data.detail:'요청을 처리하지 못했습니다. 입력한 내용을 확인하세요.'),{status:r.status});
  return data
 }
 
@@ -301,25 +301,41 @@ api('/history/config').then(c=>{
 document.querySelectorAll('[data-search]').forEach(f=>f.onsubmit=e=>{e.preventDefault();search(f.querySelector('input').value.trim())});
 $('sample').onclick=()=>search(example);
 function search(id){
- state.riotId=id;state.matches=[];state.start=0;searchTurn++;
+ state.riotId=id;state.matches=[];state.start=0;searchTurn++;clearTimeout(retry);retry=0;hasMore=false;goal=PAGE;
  $('riot').value=$('riot2').value=id;
  $('who').textContent=id;$('whoNote').textContent='';
  $('rows').replaceChildren();$('totals').replaceChildren();$('gameList').hidden=$('more').hidden=true;
  go('games');loadGames(searchTurn)
 }
-$('more').onclick=()=>loadGames(searchTurn);
+/* 서버는 5경기씩 준다. 검색할 때와 '더 보기'를 누를 때마다 20경기씩 채운다. */
+const PAGE=20;
+let goal=PAGE,hasMore=false,retry=0;
+$('more').onclick=()=>{goal=state.matches.length+PAGE;loadGames(searchTurn)};
 async function loadGames(turn){
- $('more').disabled=true;say('gamesStatus','경기를 불러오고 있습니다…');
+ clearTimeout(retry);retry=0;hasMore=false;$('more').disabled=true;
  try{
-  const data=await api('/history',{riot_id:state.riotId,start:state.start});
+  do{
+   say('gamesStatus',state.matches.length?state.matches.length+'경기를 불러왔고, 이전 경기를 더 찾고 있습니다…':'경기를 불러오고 있습니다…');
+   const data=await api('/history',{riot_id:state.riotId,start:state.start});
+   if(turn!==searchTurn)return;
+   state.sample=data.sample;state.start+=5;hasMore=data.more;
+   // 불러오는 사이 새 경기가 끝나면 목록이 밀려 같은 경기가 또 올 수 있다
+   const fresh=data.matches.filter(m=>!state.matches.some(x=>x.id===m.id));
+   state.matches.push(...fresh);for(const m of fresh)$('rows').append(gameRow(m));
+   $('whoNote').textContent=data.sample?'연습용으로 만든 예제 경기입니다.':'억울했던 판을 골라 주세요.';
+   $('gameList').hidden=!state.matches.length;$('more').hidden=!hasMore;drawTotals()
+  }while(hasMore&&state.matches.length<goal);
+  say('gamesStatus',!state.matches.length?'최근 랭크 경기가 없습니다.':hasMore?'':state.sample?'':'조회할 수 있는 랭크 경기 '+state.matches.length+'개를 모두 불러왔습니다.')
+ }catch(e){
   if(turn!==searchTurn)return;
-  state.sample=data.sample;state.matches.push(...data.matches);state.start+=5;
-  $('whoNote').textContent=data.sample?'연습용으로 만든 예제 경기입니다.':'억울했던 판을 골라 주세요.';
-  for(const m of data.matches)$('rows').append(gameRow(m));
-  $('gameList').hidden=!state.matches.length;$('more').hidden=!data.more;
-  drawTotals();say('gamesStatus',state.matches.length?'':'최근 랭크 경기가 없습니다.')
- }catch(e){if(turn===searchTurn)say('gamesStatus',e.message,true)}
- finally{if(turn===searchTurn)$('more').disabled=false}
+  hasMore=state.matches.length>0;$('more').hidden=!hasMore;
+  if(e.status===429){
+   // Riot 요청 한도는 2분 단위다. 목록을 보고 있을 때만 조금 뒤에 이어서 받는다
+   say('gamesStatus','Riot 요청 한도에 닿아 30초 뒤에 이어서 불러옵니다.');
+   const again=()=>{if(turn!==searchTurn)return;if($('games').hidden)retry=setTimeout(again,5000);else loadGames(turn)};
+   retry=setTimeout(again,30000)
+  }else say('gamesStatus',e.message,true)
+ }finally{if(turn===searchTurn)$('more').disabled=false}
 }
 const nameOf=m=>m.champion_ko||m.champion;
 const resultOf=m=>m.win==null?'결과 미확인':m.win?'승리':'패배';
