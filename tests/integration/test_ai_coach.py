@@ -1,0 +1,146 @@
+"""가르친 내용을 읽는 AI 조언. 가짜 모델과 합성 경기만 쓴다."""
+
+import json
+import time
+
+import pytest
+from fastapi.testclient import TestClient
+
+from chronos.agents.llm import LLMError
+from chronos.agents.scene_coach import check, pick_lessons
+from chronos.analysis.death_facts import death_scenes
+from chronos.analysis.economy import Item
+from chronos.analysis.fights import MatchView
+from chronos.api import ai_coach, grading
+from chronos.api.main import create_app
+
+ITEMS = {1: Item("큰 지팡이", 3000), 2: Item("마법 망토", 900, magic=40)}
+
+
+def view():
+    who = (("Ahri", 100, "MIDDLE"), ("Zed", 200, "MIDDLE"), ("Lux", 200, "UTILITY"))
+    hit = {"participantId": 2, "spellSlot": 0, "basic": False, "physicalDamage": 0, "magicDamage": 90, "trueDamage": 0}  # fmt: skip
+    kill = {"type": "CHAMPION_KILL", "timestamp": 100_000, "killerId": 2, "victimId": 1, "position": {"x": 7500, "y": 7500}, "victimDamageReceived": [hit]}  # fmt: skip
+    late = {"type": "ITEM_PURCHASED", "timestamp": 200_000, "participantId": 1, "itemId": 2}  # fmt: skip
+    after = {**kill, "timestamp": 105_000, "victimId": 3, "killerId": 1}
+    frame = {"timestamp": 60_000, "participantFrames": {"1": {"currentGold": 700, "minionsKilled": 9}, "2": {"minionsKilled": 20}}, "events": []}  # fmt: skip
+    return MatchView(
+        {"info": {"participants": [
+            {"participantId": i, "teamId": t, "championName": n, "teamPosition": r}
+            for i, (n, t, r) in enumerate(who, 1)
+        ]}},
+        {"info": {"frames": [frame, {"timestamp": 240_000, "events": [kill, after, late]}]}},
+        {"Ahri": "아리", "Zed": "제드", "Lux": "럭스"},
+    )  # fmt: skip
+
+
+def answer(
+    advice="제드가 들어오면 뒤로 물러나고 마법 저항력 아이템을 먼저 사세요.", **more
+):
+    return json.dumps(
+        {"lesson_use": "", "why": "혼자 싸우다 죽었어요.", "advice": advice, "fact_ids": ["F1"], "lesson_ids": [], **more}
+    )  # fmt: skip
+
+
+class FakeModel:
+    model = "fake"
+
+    def __init__(self, *answers):
+        self.answers, self.asked = list(answers), []
+
+    def generate(self, messages, schema):
+        self.asked.append(messages[1]["content"])
+        reply = self.answers.pop(0)
+        if reply is None:
+            raise LLMError("off")
+        return reply
+
+
+def test_facts_stop_at_the_death():
+    [scene] = death_scenes(view(), ITEMS, 1)
+    text = " ".join(scene["facts"].values())
+    assert "미드에서 아리(미드) 사망" in text and "마법 피해" in text
+    assert "마법 저항력 아이템: 없음" in text and "최소 700" in text
+    assert "아리 9, 제드 20" in text
+    assert "럭스" not in text  # 죽은 뒤의 처치와 싸움에 없던 적은 넣지 않는다
+
+
+@pytest.mark.parametrize(
+    "advice, problem",
+    [
+        ("럭스가 뒤에서 오는 것을 보고 먼저 물러난 다음 다시 싸우세요 꼭이요.", "champion"),
+        ("제드보다 레벨이 77 낮으니 뒤로 물러나서 경험치만 받으면서 기다리세요.", "number"),
+        ("제드가 원콤 날 수 있으니 뒤로 물러나지 말고 바로 들어가서 싸우세요 꼭이요.", "unseen"),
+        ("제드와 싸우기 전에 귀환해서 큰 지팡이를 사고 다시 라인으로 오세요 꼭이요.", "item"),
+        ("짧아요", "length"),
+        ("제드의 技能을 보고 뒤로 물러난 다음 아군이 올 때까지 기다리세요 꼭이요.", "not_korean"),
+    ],
+)  # fmt: skip
+def test_rejects_claims_without_facts(advice, problem):
+    [scene] = death_scenes(view(), ITEMS, 1)
+    assert problem in check(answer(advice), scene, ["아리", "제드", "럭스"], [])[1]
+    assert not check(answer(), scene, ["아리", "제드", "럭스"], [])[1]
+    low = answer(why="체력이 낮아서 죽었어요.")
+    assert check(low, scene, [], [])[1] == ["unseen"]
+    assert check(answer(fact_ids=["F99"]), scene, [], [])[1] == ["json"]
+
+
+def test_same_champion_lessons_come_first():
+    [scene] = death_scenes(view(), ITEMS, 1)
+    base = {"when": "", "title": ""}
+    rows = [{"id": "a", "who": "럭스", **base}, {"id": "b", "who": "아리", **base}]
+    assert [x["id"] for x in pick_lessons(scene, "아리", rows)] == ["b", "a"]
+
+
+@pytest.fixture
+def client(tmp_path, monkeypatch):
+    empty = {"lanes": [], "jungle": None, "objectives": [], "economy": []}
+    tip = {"kind": "lane", "who": "아리", "when": "1:40 죽음", "do": "막타만 드세요", "clips": []}  # fmt: skip
+    review = {
+        "match_id": "KR_1",
+        "teams": {"blue": ["아리"], "red": ["제드"]},
+        "champions": {"ahri": "아리"},
+        "fights": [],
+        "phases": {"blue": {**empty, "lanes": [{"title": "미드", "advice": [tip]}]}, "red": empty},
+    }  # fmt: skip
+    monkeypatch.setattr(grading, "load_review", lambda mid: review)
+    monkeypatch.setattr(ai_coach, "load_view", lambda mid: (view(), ITEMS))
+    with TestClient(
+        create_app(f"sqlite:///{tmp_path / 'a.db'}"), base_url="http://127.0.0.1"
+    ) as c:
+        yield c
+
+
+def run(client, monkeypatch, *answers):
+    fake = FakeModel(*answers)
+    monkeypatch.setattr(ai_coach, "model", lambda: fake)
+    assert client.post("/grading/KR_1/ai", json={"champion": "ahri"}).status_code == 202
+    for _ in range(300):
+        state = client.get("/grading/ai/status").json()
+        if state["status"] != "working" and not ai_coach.lock.locked():
+            return fake, state
+        time.sleep(0.01)
+    raise AssertionError(state)
+
+
+def test_lessons_reach_the_model_and_advice_can_be_graded(client, monkeypatch):
+    rule = client.get("/grading/KR_1").json()["items"][0]
+    path = f"/grading/KR_1/{rule['id']}"
+    client.put(path, json={"lesson": "라인전이 끝난 뒤예요", "note": "비밀 메모"})
+    fake, state = run(client, monkeypatch, answer(lesson_ids=["L1"]))
+    assert state["status"] == "ready" and "1개 중 1개" in state["message"]
+    assert "라인전이 끝난 뒤예요" in fake.asked[0] and "비밀 메모" not in fake.asked[0]
+    made = client.get("/grading/KR_1").json()["items"][0]
+    assert made["kind"] == "ai" and made["ai"]["lessons"] == ["라인전이 끝난 뒤예요"]
+    saved = client.put(f"/grading/KR_1/{made['id']}", json={"verdict": "good"})
+    assert saved.status_code == 200
+
+
+def test_bad_answers_are_retried_once_then_dropped(client, monkeypatch):
+    assert run(client, monkeypatch, "{", answer())[1]["status"] == "ready"
+    fake, state = run(client, monkeypatch, "{", "{", answer())
+    assert state["status"] == "error" and len(fake.answers) == 1
+    assert "Ollama" in run(client, monkeypatch, None)[1]["message"]
+    # 실패해도 이전 결과는 남는다
+    assert client.get("/grading/KR_1").json()["items"][0]["kind"] == "ai"
+    assert client.post("/grading/KR_1/ai", json={"champion": "lux2"}).status_code == 422

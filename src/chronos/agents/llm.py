@@ -46,6 +46,9 @@ class OllamaClient:
         base_url: str = DEFAULT_URL,
         *,
         transport: httpx2.BaseTransport | None = None,
+        think: bool = False,
+        max_tokens: int = MAX_TOKENS,
+        context: int | None = None,
     ):
         if not model:
             raise ValueError("LLM_MODEL 이 비어 있음")
@@ -54,6 +57,7 @@ class OllamaClient:
         self.model = model
         self._url = base_url.rstrip("/") + "/api/chat"
         self._transport = transport
+        self._think, self._max_tokens, self._context = think, max_tokens, context
 
     def generate(self, messages: list[dict[str, str]], schema: dict[str, Any]) -> str:
         body = {
@@ -62,11 +66,13 @@ class OllamaClient:
             "format": schema,
             "stream": False,
             # 생각하는 모델(qwen3 등)이 생각만 하다 글자 수를 다 쓰고 빈 답을 내는 일을 막는다
-            "think": False,
+            "think": self._think,
             "options": {
                 "temperature": 0,
                 "seed": 0,
-                "num_predict": MAX_TOKENS,
+                "num_predict": self._max_tokens,
+                # 비우면 모델 기본값. 긴 자료는 앞부분이 말없이 잘리므로 크게 잡는다
+                **({"num_ctx": self._context} if self._context else {}),
             },
         }
         try:

@@ -9,18 +9,23 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import select
 
+from chronos.api.ai_coach import router as ai_router
 from chronos.api.clip_coach import router as clip_router
+from chronos.api.feedback import router as feedback_router
+from chronos.api.grading import router as grading_router
 from chronos.api.history import router
 from chronos.api.match_review import router as fights_router
+from chronos.api.replay_view import router as replay_router
 from chronos.api.video import HEADERS, local_only
 from chronos.api.video import router as video_router
 from chronos.collectors.fixture import load_fixture
+from chronos.feedback.provenance import describe_run
+from chronos.feedback.service import load_scene
 from chronos.paths import ROOT, artifact_root
 from chronos.pipeline.offline import AnalysisFailed, run_analysis
-from chronos.schemas import Evidence, SceneReport, validate_scene_report_evidence
+from chronos.schemas import SceneReport, validate_scene_report_evidence
 from chronos.storage.database import (
     database_url,
-    evidence,
     matches,
     open_db,
     reports,
@@ -53,6 +58,10 @@ def create_app(url=None):
     app.include_router(video_router)
     app.include_router(clip_router)
     app.include_router(fights_router)
+    app.include_router(ai_router)
+    app.include_router(replay_router)
+    app.include_router(grading_router)
+    app.include_router(feedback_router)
 
     @app.get("/", include_in_schema=False)
     def home():
@@ -151,30 +160,20 @@ def create_app(url=None):
                 "match_id": row.match_id,
                 **row.data,
                 "report": report,
+                "provenance": [p.model_dump() for p in describe_run(row.data, report)],
             }
 
     @app.get("/analyses/{run_id}/scenes/{scene_id}/evidence")
     def decision_evidence(run_id: str, scene_id: str):
         """판단 카드가 인용한 검증된 근거의 시각과 인원만 공개한다."""
-        with app.state.engine.connect() as db:
-            report = db.scalar(select(reports.c.data).where(reports.c.run_id == run_id))
-            if not report:
-                raise HTTPException(404, "완료된 분석이 없습니다.")
-            raw = next((s for s in report["scenes"] if s["scene_id"] == scene_id), None)
-            if raw is None:
-                raise HTTPException(404, "이 분석에 없는 장면입니다.")
-            scene = SceneReport.model_validate(raw)
-            rows = db.scalars(
-                select(evidence.c.data).where(evidence.c.run_id == run_id)
-            )
-            lookup = {}
-            for row in rows:
-                if row["scene_id"] != scene_id or row["match_id"] != scene.match_id:
-                    continue
-                ev = Evidence.model_validate(row)
-                if ev.evidence_id in lookup:
-                    raise HTTPException(409, "근거 ID가 중복되었습니다.")
-                lookup[ev.evidence_id] = ev
+        try:
+            with app.state.engine.connect() as db:
+                _, raw, lookup = load_scene(db, run_id, scene_id)
+        except LookupError as exc:
+            raise HTTPException(404, str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(409, "저장된 근거를 읽을 수 없습니다.") from exc
+        scene = SceneReport.model_validate(raw)
         if validate_scene_report_evidence(scene, lookup):
             raise HTTPException(409, "근거 검증에 실패했습니다.")
         ids = sorted({key for alt in scene.alternatives for key in alt.evidence_ids})

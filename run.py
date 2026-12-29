@@ -23,6 +23,7 @@ MENU = {
     "test": "전체 테스트 (임시 DB)",
     "lint": "백엔드 코드 검사",
     "trial": "새 임시 DB에서 합성 분석 (종료 시 폐기)",
+    "grade": "조언 채점 화면 열기",
 }
 
 
@@ -166,7 +167,7 @@ def main():
             )
     if command == "doctor":
         return doctor()
-    if command == "server":
+    if command in {"server", "grade"}:
         from chronos.api.settings import settings
 
         if args.riot:
@@ -177,6 +178,16 @@ def main():
                 parser.error("Riot API 키가 비어 있습니다.")
             os.environ.update(RIOT_API_KEY=key, RIOT_API_ENABLED="true")
         config = settings()
+        if command == "grade":
+            import webbrowser
+            from threading import Timer
+
+            # 서버가 뜰 시간을 준다. 먼저 열리면 새로고침하면 된다
+            opener = Timer(
+                4, webbrowser.open, [f"http://{config.host}:{config.port}/grading"]
+            )
+            opener.daemon = True
+            opener.start()
         return subprocess.call(
             [
                 sys.executable,
@@ -203,6 +214,8 @@ def main():
             "src/chronos/storage",
             "src/chronos/preprocessing",
             "src/chronos/agents",
+            "src/chronos/feedback",
+            "src/chronos/evaluation",
             "tests/integration",
         ],
     }

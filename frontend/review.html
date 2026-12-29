@@ -1,0 +1,218 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Chronos Coach · 리포트 검수</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#0c1119;color:#eef3fa;font:16px/1.6 "Malgun Gothic",sans-serif;word-break:keep-all}
+main{max-width:1280px;margin:auto;padding:20px}a{color:#76edda}
+header,.line{display:flex;align-items:center;gap:10px;flex-wrap:wrap}header{justify-content:space-between;border-bottom:1px solid #273341;padding-bottom:14px}
+h1{font-size:22px;margin:0}h2{font-size:18px;margin:0 0 8px}h3{font-size:16px;margin:12px 0 4px}p{margin:6px 0;overflow-wrap:anywhere}
+.note{color:#a3b4c8;font-size:14px}.bad{color:#ffb0a6}.ok{color:#7ee2a8}
+button,input,textarea,select{font:inherit;color:inherit}
+button{cursor:pointer;border:1px solid #344458;border-radius:9px;background:#1c2838;padding:7px 13px}
+button:hover{filter:brightness(1.2)}button:disabled{opacity:.5;cursor:default}
+button[aria-pressed=true]{border-color:#64e4cd;background:#174047}.primary{background:#67e7cf;color:#102128;font-weight:bold}
+:focus-visible{outline:2px solid #64e4cd;outline-offset:2px}
+input:not([type=checkbox]),textarea,select{background:#0b131d;border:1px solid #455975;border-radius:8px;padding:7px 10px}
+textarea,.wide{width:100%}textarea{resize:vertical}label{font-size:14px;color:#c3d0df}label.field{display:block;margin-top:10px}
+.card{border:1px solid #2a3748;background:#131d29;border-radius:14px;padding:18px;margin:14px 0;min-width:0}
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;align-items:start}
+.alt{border-top:1px solid #304055;margin-top:12px;padding-top:8px}
+#rows button{display:flex;width:100%;gap:12px;flex-wrap:wrap;text-align:left;margin-bottom:8px}
+[hidden]{display:none!important}@media(max-width:820px){.two{grid-template-columns:minmax(0,1fr)}}
+</style>
+<main>
+<header><h1>리포트 검수</h1><nav class="line"><a href="/grading">조언 채점</a><a href="/">경기 복기</a></nav></header>
+<section id="list">
+<div class="line card" id="filters"></div>
+<p id="total" class="note" role="status"></p><div id="rows"></div>
+<div class="line"><button id="newer">← 앞</button><button id="older">뒤 →</button></div>
+</section>
+<section id="detail" hidden>
+<p><button id="back">← 목록으로</button></p>
+<p id="made" class="note"></p>
+<div class="two">
+<section class="card"><h2>AI 원본</h2><div id="original"></div></section>
+<section class="card"><h2 id="fixedTitle">수정안</h2><div id="fixed"></div></section>
+</div>
+<section class="card"><h2>이 장면의 근거</h2><div id="evidence"></div></section>
+<section class="card"><h2>검수</h2>
+<div class="line" id="status" role="group" aria-label="검수 결과"></div>
+<p class="note" id="hint"></p>
+<div class="line" id="tags" role="group" aria-label="오류 유형"></div>
+<label class="field" for="reason">이유</label><textarea id="reason" rows="3" maxlength="2000"></textarea>
+<div class="line field"><label>검수자 <select id="reviewer"><option value="reviewer_b">이종수 (B)</option><option value="reviewer_a">오동경 (A)</option></select></label>
+<label><input type="checkbox" id="opt"> 학습 후보로 제안</label></div>
+<p class="line"><button id="save" class="primary">검수 저장</button><button id="draft">초안으로 저장</button><button id="reload" hidden>최신 검수 불러오기</button></p>
+<div id="message" role="alert"></div>
+</section>
+<section class="card"><h2>검수 이력</h2><div id="history"></div></section>
+</section>
+<p id="error" class="bad" role="alert"></p>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const STATUS={pending:'검수 전',approved:'승인',corrected:'수정',rejected:'거절',deferred:'보류'};
+const HINT={approved:'원본이 맞습니다. 올바른 판단 보류도 승인할 수 있습니다.',corrected:'오른쪽 수정안을 고치고 이유를 적으세요.',rejected:'틀린 까닭과 오류 유형을 고르세요. 정답을 따로 만들지는 않습니다.',deferred:'검수하기에 근거가 부족한 까닭을 적으세요.'};
+const TAG={factual_error:'사실 오류',missing_evidence:'근거 누락',wrong_timestamp:'시각 오류',hidden_information:'당시 안 보인 정보',future_leakage:'미래 정보 사용',impossible_action:'불가능한 행동',generic_advice:'뻔한 조언',overconfidence:'지나친 확신',incomplete_alternative:'대안 부족',correct_abstention:'올바른 판단 보류',other:'기타'};
+const TYPE={death:'사망',fight:'교전',objective:'오브젝트'},SOURCE={rule:'규칙',model:'모델',fallback:'고정 문장 (모델 실패)'},CONF={low:'낮음',medium:'보통',high:'높음',unknown:'미확인'};
+const WHY={fixture_only:'합성 경기',permission_unverified:'학습 권한 미확인',final_approval_missing:'최종 승인 절차 없음',not_opted_in:'학습 후보로 제안 안 함',validation_failed:'검증 실패',not_a_learning_target:'학습 정답이 아닌 상태',needs_separate_approval:'보류 사례는 별도 승인 필요'};
+const PROBLEM={'reason:required':'이유를 적으세요.','error_tags:required':'오류 유형을 하나 이상 고르세요.','error_tags:not_allowed_when_approved':'승인에는 "올바른 판단 보류" 외의 오류 유형을 붙일 수 없습니다.','error_tags:not_an_abstention':'원본이 판단을 보류한 장면이 아닙니다.','corrected_report:required':'수정안이 필요합니다.','corrected_report:unchanged':'수정안이 원본과 같습니다. 맞다면 "승인"을 고르세요.','report:held_with_alternatives':'판단을 보류하면 대안을 모두 지워야 합니다.'};
+const RULE={observed_after_decision:'판단 시점 이후에 일어난 일입니다',available_after_decision:'판단 시점 이후에야 알 수 있던 정보입니다','disallowed_visibility:observer_only':'관전자만 볼 수 있던 정보입니다','disallowed_visibility:unknown':'당시 보였는지 확인되지 않았습니다'};
+const clock=ms=>Math.floor(ms/60000)+':'+String(Math.floor(ms/1000)%60).padStart(2,'0');
+function el(tag,text='',cls=''){const n=document.createElement(tag);n.textContent=text;n.className=cls;return n}
+class Failure extends Error{constructor(status,detail){super(typeof detail==='string'?detail:detail?.message||'요청에 실패했습니다. ('+status+')');this.status=status;this.problems=detail?.problems||(Array.isArray(detail)?detail.map(d=>'schema:'+d.loc.join('.')+':'+d.type):[])}}
+async function api(path,body){
+ const r=await fetch(path,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{});
+ const d=await r.json().catch(()=>null);if(!r.ok)throw new Failure(r.status,d?.detail);return d
+}
+function explain(p){
+ if(PROBLEM[p])return PROBLEM[p];
+ let m=/^alternative\[(\d+)\]:(.+)$/.exec(p);
+ if(m){
+  const n='대안 '+(+m[1]+1)+': ',rest=m[2];
+  if(rest.startsWith('missing_evidence_id:'))return n+'이 장면에 없는 근거입니다 ('+rest.split(':')[1]+').';
+  const i=rest.indexOf(':'),rule=RULE[rest.slice(i+1)];
+  return n+(rule?rest.slice(0,i)+'은(는) '+rule+'.':rest)
+ }
+ if(p.startsWith('report:insufficient_alternatives'))return '대안이 2개 이상 필요합니다. 근거가 부족하면 판단 보류를 고르세요.';
+ if((m=/^schema:alternatives\.(\d+)\.(\w+)/.exec(p)))return '대안 '+(+m[1]+1)+': '+({action:'행동',why:'까닭',expected_effect:'기대 효과',evidence_ids:'근거'}[m[2]]||m[2])+'을(를) 채우세요.';
+ if(p.startsWith('schema:'))return '필수 항목을 확인하세요. 판단 보류에는 이유가 필요합니다. ('+p.slice(7)+')';
+ return p
+}
+// ── 목록
+const query=new URLSearchParams(),PAGE=20;let offset=0,listTicket=0;
+const selects={status:STATUS,tag:TAG,scene_type:TYPE,output_source:SOURCE,patch:null,model:null,reviewer:null};
+const LABEL={status:'상태',tag:'오류 유형',scene_type:'장면',output_source:'출처',patch:'패치',model:'모델',reviewer:'검수자'};
+for(const [key,names] of Object.entries(selects)){
+ const s=el('select');s.id='f_'+key;s.setAttribute('aria-label',LABEL[key]);s.append(new Option(LABEL[key]+': 전체',''));
+ if(names)for(const [v,t] of Object.entries(names))s.append(new Option(t,v));
+ s.onchange=()=>{offset=0;list()};$('filters').append(s)
+}
+for(const [key,text] of [['since','검수일 시작'],['until','끝']]){const l=el('label',text+' '),i=el('input');i.type='date';i.id='f_'+key;i.onchange=()=>{offset=0;list()};l.append(i);$('filters').append(l)}
+async function list(){
+ const mine=++listTicket,q=new URLSearchParams({limit:PAGE,offset});
+ for(const k of [...Object.keys(selects),'since','until'])if($('f_'+k).value)q.set(k,$('f_'+k).value);
+ try{
+  const d=await api('/feedback?'+q);if(mine!==listTicket)return;$('error').textContent='';
+  for(const [k,from] of [['patch','patch'],['model','model'],['reviewer','reviewer_id']]){const s=$('f_'+k),now=s.value;s.replaceChildren(new Option(LABEL[k]+': 전체',''),...d.options[from].map(v=>new Option(v,v)));s.value=now}
+  $('total').textContent=d.total?'장면 '+d.total+'개 중 '+(offset+1)+'~'+(offset+d.items.length):'조건에 맞는 장면이 없습니다. 경기 복기 화면에서 합성 경기를 분석하면 여기에 나옵니다.';
+  $('rows').replaceChildren(...d.items.map(i=>{
+   const b=el('button');b.append(el('b',STATUS[i.status]+(i.revision&&i.status==='pending'?' (초안)':'')),el('span',i.match_id+' · '+clock(i.decision_ms)+' · '+(TYPE[i.scene_type]||i.scene_type||'장면')),el('span',(i.judgment_held?'판단 보류':'대안 제시')+' · '+(SOURCE[i.output_source]||'출처 미확인')+(i.revision?' · 검수 '+i.revision+'회':'')+(i.analyzed_at?' · '+new Date(i.analyzed_at).toLocaleString('ko-KR'):''),'note'));
+   b.onclick=()=>open(i.run_id,i.scene_id,true);return b}));
+  $('newer').disabled=!offset;$('older').disabled=offset+PAGE>=d.total
+ }catch(e){if(mine===listTicket)$('error').textContent=e.message}
+}
+$('newer').onclick=()=>{offset=Math.max(0,offset-PAGE);list()};$('older').onclick=()=>{offset+=PAGE;list()};
+// ── 상세
+let data=null,where=null,status=null,form=null,dirty=false;
+const HOLD={vision_unavailable:'영상 관측값 없음',insufficient_eligible_enemy_observation:'당시 확인된 적 정보 부족',insufficient_eligible_ally_observation:'당시 확인된 아군 정보 부족',enemy_count_is_lower_bound:'보인 적이 전체가 아닐 수 있음'};
+function made(p){
+ if(!p)return '이 결과를 만든 기록이 없습니다.';
+ let t='출처: '+SOURCE[p.output_source];
+ if(p.model)t+=' · '+p.model+' · '+p.prompt_version;
+ if(p.hold_category)t+=' · 판단 보류: '+(p.hold_category==='no_video'?'영상 없음':'근거 부족');
+ if(p.fallback_reason)t+=' · '+(p.fallback_reason==='model_unavailable'?'모델을 실행하지 못함':'모델 문장이 검사를 통과하지 못함')+' ('+p.detail.join(', ')+')';
+ if(p.model_skipped==='not_configured')t+=' · 모델이 꺼져 있음';
+ return t
+}
+function show(report){
+ const box=el('div');
+ if(report.judgment_held)box.append(el('p','판단 보류 · '+(HOLD[report.hold_reason]||report.hold_reason)));
+ for(const a of report.alternatives){
+  const d=el('div','','alt');d.append(el('h3',a.action),el('p','까닭 · '+a.why),el('p','기대 효과 · '+a.expected_effect),el('p','조건 · '+(a.conditions.join(' / ')||'없음')),el('p','감수할 점 · '+(a.tradeoffs.join(' / ')||'없음')),el('p','근거 '+a.evidence_ids.join(', ')+' · 신뢰도 '+CONF[a.confidence],'note'));box.append(d)
+ }
+ if(report.limitations.length)box.append(el('h3','한계와 누락 정보'),...report.limitations.map(t=>el('p',t)));
+ return box
+}
+const lines=t=>t.split('\n').map(s=>s.trim()).filter(Boolean);
+function field(box,label,value,set,rows=1){
+ const l=el('label',label,'field'),i=el(rows>1?'textarea':'input','','wide');if(rows>1)i.rows=rows;i.value=value;i.oninput=()=>{set(i.value);dirty=true};l.append(i);box.append(l);return i
+}
+function editor(){
+ const box=$('fixed');box.replaceChildren();
+ if(status!=='corrected'){$('fixedTitle').textContent='수정안';box.append(el('p','"수정"을 고르면 여기에서 원본을 고칠 수 있습니다.','note'));return}
+ const l=el('label'),c=el('input');c.type='checkbox';c.checked=form.judgment_held;l.append(c,' 판단을 보류해야 함');box.append(l);
+ c.onchange=()=>{form.judgment_held=c.checked;if(!c.checked)form.hold_reason=null;dirty=true;editor()};
+ if(form.judgment_held){
+  field(box,'보류 이유',form.hold_reason||'',v=>form.hold_reason=v.trim()||null);
+  if(form.alternatives.length){const b=el('button','대안 '+form.alternatives.length+'개 지우기');b.onclick=()=>{form.alternatives=[];dirty=true;editor()};box.append(el('p','판단을 보류하면 대안을 남길 수 없습니다.','note'),b)}
+ }
+ form.alternatives.forEach((a,n)=>{
+  const d=el('div','','alt');d.append(el('h3','대안 '+(n+1)));
+  field(d,'행동',a.action,v=>a.action=v);field(d,'까닭',a.why,v=>a.why=v,2);field(d,'기대 효과',a.expected_effect,v=>a.expected_effect=v,2);
+  field(d,'조건 (한 줄에 하나)',a.conditions.join('\n'),v=>a.conditions=lines(v),2);field(d,'감수할 점 (한 줄에 하나)',a.tradeoffs.join('\n'),v=>a.tradeoffs=lines(v),2);
+  const f=el('label','신뢰도 ','field'),s=el('select');for(const [k,t] of Object.entries(CONF))s.append(new Option(t,k));s.value=a.confidence;s.onchange=()=>{a.confidence=s.value;dirty=true};f.append(s);d.append(f);
+  const e=el('div','','line');e.append(el('span','근거','note'));
+  for(const id of new Set([...data.evidence.map(x=>x.id),...a.evidence_ids])){
+   const t=el('label'),k=el('input'),info=data.evidence.find(x=>x.id===id);k.type='checkbox';k.checked=a.evidence_ids.includes(id);
+   k.onchange=()=>{a.evidence_ids=k.checked?[...a.evidence_ids,id]:a.evidence_ids.filter(x=>x!==id);dirty=true};t.append(k,' '+id+(info?.usable?'':' (사용 불가)'));e.append(t)
+  }
+  const x=el('button','대안 삭제');x.onclick=()=>{form.alternatives.splice(n,1);dirty=true;editor()};d.append(e,x);box.append(d)
+ });
+ if(!form.judgment_held){const b=el('button','대안 추가');b.onclick=()=>{form.alternatives.push({action:'',why:'',expected_effect:'',conditions:[],tradeoffs:[],confidence:'low',evidence_ids:[],probability:null});dirty=true;editor()};box.append(el('p'),b)}
+ field(box,'한계와 누락 정보 (한 줄에 하나)',form.limitations.join('\n'),v=>form.limitations=lines(v),3)
+}
+let tags=new Set();
+function controls(){
+ for(const b of $('status').children)b.setAttribute('aria-pressed',String(b.dataset.key===status));
+ for(const b of $('tags').children){b.setAttribute('aria-pressed',String(tags.has(b.dataset.key)));if(b.dataset.key==='correct_abstention')b.hidden=!data.original.judgment_held}
+ $('hint').textContent=HINT[status]||'결과를 고르세요.';$('save').disabled=!status
+}
+for(const [k,t] of Object.entries(STATUS).slice(1)){const b=el('button',t);b.dataset.key=k;b.onclick=()=>{status=k;dirty=true;controls();editor()};$('status').append(b)}
+for(const [k,t] of Object.entries(TAG)){const b=el('button',t);b.dataset.key=k;b.onclick=()=>{tags.has(k)?tags.delete(k):tags.add(k);dirty=true;controls()};$('tags').append(b)}
+$('reason').oninput=$('opt').onchange=()=>{dirty=true};
+function message(title,problems=[],good=false){
+ const seen=[...new Set(problems.map(explain))];$('message').replaceChildren(el('p',title,good?'ok':'bad'),...seen.map(p=>el('p','· '+p,'bad')))
+}
+function fill(d){
+ data=d;const r=d.revisions[0];
+ // 초안에는 상태가 pending 으로 남으므로 수정안이 있으면 수정으로 이어서 연다
+ status=r?(r.status==='pending'?(r.corrected_report?'corrected':null):r.status):null;
+ form=structuredClone(r?.corrected_report||d.original);tags=new Set(r?.error_tags||[]);
+ $('reason').value=r?.reason||'';$('opt').checked=!!r?.training_opt_in;if(r&&[...$('reviewer').options].some(o=>o.value===r.reviewer_id))$('reviewer').value=r.reviewer_id;
+ dirty=false;render()
+}
+function render(){
+ $('made').textContent=data.original.match_id+' · '+clock(data.original.decision_ms)+' · '+made(data.provenance);
+ $('original').replaceChildren(show(data.original));editor();controls();
+ $('evidence').replaceChildren(...(data.evidence.length?data.evidence.map(e=>el('p',e.id+' · 일어난 때 '+clock(e.observed_ms)+' · 알 수 있던 때 '+clock(e.available_ms)+' · '+(e.usable?'판단에 사용 가능':'판단에 사용 불가: '+(RULE[e.blocked_by]||e.blocked_by)),e.usable?'':'note')):[el('p','이 장면에는 근거가 없습니다.','note')]));
+ $('history').replaceChildren(...(data.revisions.length?data.revisions.map(r=>{
+  const d=el('details'),s=el('summary',r.revision+'번 · '+(r.status==='pending'?'초안':STATUS[r.status])+' · '+r.reviewer_id+' · '+new Date(r.created_at).toLocaleString('ko-KR')+(r.is_active?' · 현재 확정':r.superseded?' · 이전 검수':''));
+  d.append(s);if(r.reason)d.append(el('p','이유 · '+r.reason));if(r.error_tags.length)d.append(el('p','오류 유형 · '+r.error_tags.map(t=>TAG[t]).join(', ')));
+  if(r.validation_errors.length)d.append(el('p','남은 문제 · '+[...new Set(r.validation_errors.map(explain))].join(' '),'bad'));
+  d.append(el('p',r.training_eligible?'학습 사용 가능':'학습 사용 불가 · '+r.eligibility_reasons.map(x=>WHY[x]||x).join(', '),'note'));
+  if(r.corrected_report&&!r.validation_errors.some(x=>x.startsWith('schema:')))d.append(show(r.corrected_report));return d}):[el('p','아직 검수하지 않았습니다.','note')]))
+}
+const path=()=>'/analyses/'+encodeURIComponent(where[0])+'/scenes/'+encodeURIComponent(where[1])+'/feedback';
+async function open(run,scene,push){
+ $('error').textContent='';where=[run,scene];
+ try{
+  const d=await api(path());fill(d);$('message').replaceChildren();$('reload').hidden=true;$('list').hidden=true;$('detail').hidden=false;scrollTo(0,0);
+  if(push)history.pushState({},'','/review?run='+encodeURIComponent(run)+'&scene='+encodeURIComponent(scene))
+ }catch(e){$('error').textContent=e.message;$('detail').hidden=true;$('list').hidden=false;list()}
+}
+async function send(kind){
+ const buttons=[$('save'),$('draft')];buttons.forEach(b=>b.disabled=true);message('저장 중…',[],true);
+ const body={status:kind,expected_revision:data.latest_revision,reviewer_id:$('reviewer').value,reason:$('reason').value,error_tags:[...tags],training_opt_in:$('opt').checked,corrected_report:status==='corrected'?form:null};
+ try{
+  const d=await api(path(),body);fill(d);$('reload').hidden=true;
+  const left=d.revisions[0].validation_errors;message(kind==='pending'?'초안을 저장했습니다.'+(left.length?' 확정하기 전에 고칠 점이 있습니다.':''):'검수를 저장했습니다.',left,true)
+ }catch(e){
+  // 실패해도 적던 내용은 그대로 둔다
+  message('저장하지 못했습니다. '+e.message,e.problems);$('reload').hidden=e.status!==409
+ }finally{$('draft').disabled=false;controls()}
+}
+$('save').onclick=()=>send(status);$('draft').onclick=()=>send('pending');
+$('reload').onclick=()=>{if(confirm('적던 내용을 버리고 최신 검수를 불러올까요?'))open(...where,false)};
+const leave=()=>!dirty||confirm('저장하지 않은 내용이 있습니다. 나갈까요?');
+$('back').onclick=()=>{if(!leave())return;dirty=false;history.pushState({},'','/review');route()};
+onbeforeunload=e=>{if(dirty)e.preventDefault()};
+function route(){
+ const q=new URLSearchParams(location.search);
+ if(q.get('run')&&q.get('scene'))open(q.get('run'),q.get('scene'),false);else{dirty=false;$('detail').hidden=true;$('list').hidden=false;list()}
+}
+onpopstate=route;route();
+</script>
+</html>

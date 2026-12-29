@@ -4,9 +4,12 @@ import json
 from uuid import NAMESPACE_URL, uuid5
 
 from sqlalchemy import (
+    DDL,
     JSON,
     Column,
     ForeignKey,
+    ForeignKeyConstraint,
+    Integer,
     MetaData,
     String,
     Table,
@@ -68,6 +71,44 @@ evidence = payload_table(
     key("evidence_id"),
 )
 reports = payload_table("reports", key("run_id", "analysis_runs.run_id"))
+# 사람이 채점한 조언. Riot 경기 원본은 저장하지 않으므로 matches 를 참조하지 않는다
+advice_grades = payload_table("advice_grades", key("match_id"), key("advice_id"))
+# 가르친 내용을 읽고 로컬 모델이 쓴 조언. 챔피언마다 다시 만들면 통째로 바꾼다
+ai_advice = payload_table("ai_advice", key("match_id"), key("champion"))
+# 장면 리포트 검수. scene_id 는 리포트 안의 원본 장면 키다
+feedback_revisions = payload_table(
+    "feedback_revisions",
+    key("feedback_id"),
+    Column("revision", Integer, primary_key=True),
+    Column("run_id", ForeignKey("reports.run_id"), nullable=False),
+    Column("scene_id", String, nullable=False),
+)
+for action in ("UPDATE", "DELETE"):
+    event.listen(
+        feedback_revisions,
+        "after_create",
+        DDL(
+            f"CREATE TRIGGER feedback_no_{action.lower()} BEFORE {action} "
+            "ON feedback_revisions BEGIN "
+            "SELECT RAISE(ABORT, 'feedback_revisions is append-only'); END"
+        ),
+    )
+# 장면마다 최신 번호(version)와 마지막으로 확정한 번호(active_revision)
+feedback_selection = Table(
+    "feedback_selection",
+    metadata,
+    key("run_id", "reports.run_id"),
+    key("scene_id"),
+    Column("feedback_id", String, nullable=False, unique=True),
+    Column("version", Integer, nullable=False),
+    Column("active_revision", Integer),
+    ForeignKeyConstraint(
+        ["feedback_id", "version"],
+        ["feedback_revisions.feedback_id", "feedback_revisions.revision"],
+        deferrable=True,
+        initially="DEFERRED",
+    ),
+)
 
 
 def database_url():

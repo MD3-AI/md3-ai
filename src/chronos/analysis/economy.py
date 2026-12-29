@@ -29,6 +29,8 @@ class Item:
     wound: bool = False  # 상대의 체력 회복을 줄이는지
     magic: float = 0  # 마법 저항력
     physical: float = 0  # 방어력
+    haste: float = 0  # 스킬 가속
+    ultimate_haste: float = 0
 
 
 def read_items(data: Mapping[str, Any]) -> dict[int, Item]:
@@ -36,12 +38,16 @@ def read_items(data: Mapping[str, Any]) -> dict[int, Item]:
     for key, v in data.items():
         stats = v.get("stats") or {}
         text = re.sub(r"<[^>]+>", " ", v.get("description") or "")
+        haste = re.search(r"스킬 가속\s+(\d+)", text)
+        ultimate = re.search(r"궁극기 가속이\s+(\d+)\s*증가", text)
         out[int(key)] = Item(
             v["name"],
             v["gold"]["total"],
             bool(WOUND.search(text)),
             stats.get("FlatSpellBlockMod", 0),
             stats.get("FlatArmorMod", 0),
+            float(haste[1]) if haste else 0,
+            float(ultimate[1]) if ultimate else 0,
         )
     return out
 

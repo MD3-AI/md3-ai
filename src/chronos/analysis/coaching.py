@@ -37,6 +37,10 @@ JOIN_SECONDS = 15
 LATE_SECONDS = 25
 THERE_SECONDS = 5  # 이보다 가까웠으면 기록에 없어도 현장에 있었을 수 있다
 ONE_BY_ONE_MS = 4_000
+HIT_BEFORE_MS = (
+    10_000  # 스킬은 처치보다 몇 초 먼저 맞았을 수 있어 그만큼 일찍 돌아온다고 본다
+)
+RECAST_MS = 15_000  # 이 안에 다시 맞은 것은 같은 궁극기가 이어진 것일 수 있다
 # 평타에 붙는 강화 스킬 (챔피언, 칸). 날아오는 순간이 없어 맞춰 피하라고 할 수 없다
 ON_HIT = {
     ("masteryi", 2), ("kogmaw", 1), ("varus", 1), ("kayle", 2), ("vayne", 1), ("teemo", 2),
@@ -140,8 +144,15 @@ def slots(hits, owner: int | None = None) -> Counter:
 
 
 class Coach:
-    def __init__(self, view, place_of, landed=lambda key, slot: None):
+    def __init__(
+        self,
+        view,
+        place_of,
+        landed=lambda key, slot: None,
+        haste=lambda pid, slot, at: 0,
+    ):
         self.view, self.place_of, self.landed = view, place_of, landed
+        self.haste = haste
         self.ranks: dict[int, list[tuple[int, int]]] = {}
         for e in view.events:
             if e["type"] == "SKILL_LEVEL_UP" and e.get("levelUpType") != "EVOLVE":
@@ -199,7 +210,9 @@ class Coach:
         base = self.skill(pid, slot).cooldown
         if not rank or not base or not seen:
             return None
-        haste = (seen[1].get("championStats") or {}).get("abilityHaste") or 0
+        # 기록의 abilityHaste 는 실제 경기에서 늘 0 이라 아이템과 룬으로 계산한 값을 함께 본다
+        recorded = (seen[1].get("championStats") or {}).get("abilityHaste") or 0
+        haste = max(recorded, self.haste(pid, slot, at))
         return round(base[min(rank, len(base)) - 1] * 100 / (100 + haste))
 
     def cooling(self, pid: int, slot: int, at: int) -> bool:
@@ -331,7 +344,14 @@ class Coach:
         cd = self.cooldown(foe, slot, at)
         if slot != 3 or cd is None or cd < 40:
             return []
-        end = at + cd * 1000
+        end = at + cd * 1000 - HIT_BEFORE_MS
+        # 이 시간 안에 같은 궁극기가 또 맞았으면 추정이 틀린 것이므로 말하지 않는다
+        if any(
+            at + RECAST_MS < k["timestamp"] < end
+            and slots(k.get("victimDamageReceived"), foe)[foe, slot]
+            for k in self.view.kills
+        ):
+            return []
         later = [
             k
             for k in self.view.kills

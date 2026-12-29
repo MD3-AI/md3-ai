@@ -12,10 +12,11 @@ from fastapi import APIRouter, Depends, HTTPException
 from chronos.analysis.benchmarks import load
 from chronos.analysis.coaching import Skill, read_skills
 from chronos.analysis.economy import read_items
-from chronos.analysis.fights import review_match
+from chronos.analysis.fights import MatchView, review_match
 from chronos.api.history import fetch, riot_client
 from chronos.api.video import find_video, highlights, local_only
 from chronos.paths import ROOT
+from chronos.recording.scene_clips import saved_clips
 
 router = APIRouter(dependencies=[Depends(local_only)])
 
@@ -66,6 +67,15 @@ def normal():
     return load(os.getenv("CHRONOS_BENCHMARKS") or local)
 
 
+@lru_cache(maxsize=4)
+def load_view(mid: str) -> tuple[MatchView, dict]:
+    """장면의 사실을 뽑을 때 쓰는 경기 기록과 아이템."""
+    with riot_client() as client:
+        match = fetch(client, f"/lol/match/v5/matches/{mid}")
+        timeline = fetch(client, f"/lol/match/v5/matches/{mid}/timeline")
+    return MatchView(match, timeline, *champions(match)), items(match)
+
+
 @lru_cache(maxsize=20)
 def load_review(mid: str) -> dict:
     """끝난 경기 기록은 바뀌지 않으므로 다시 요청하지 않는다. 디스크에는 저장하지 않는다."""
@@ -87,6 +97,18 @@ def load_review(mid: str) -> dict:
 def footage(mid: str) -> dict:
     """이 경기의 영상 중 경기 시각을 아는 구간. 사용자가 볼 때만 쓰고 판정에는 쓰지 않는다."""
     items, unread = [], []
+    items += [
+        {
+            "name": "잘라 둔 장면",
+            "url": f"/grading/{mid}/clips/{c['file']}",
+            "start_ms": c["start_ms"],
+            "end_ms": c["end_ms"],
+            "offset_ms": c["offset_ms"],
+            "verified": c["verified"],
+            "champion": c["champion"],
+        }
+        for c in saved_clips(mid)
+    ]
     recorded = find_video(mid)
     if recorded:
         path, offset = recorded

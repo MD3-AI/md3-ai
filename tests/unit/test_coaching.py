@@ -63,8 +63,8 @@ def test_enemy_ultimate_gets_a_counter_and_a_window():
     text = str(advice(first))
     assert "죽기 전에 받은 피해의 100%가 C6의 R 폭발" in text
     assert "C1는 W 도약을 아껴 뒀다가 C6가 R를 쓸 때" in text
-    assert "2:40까지 (쿨 약 100초)" in text and "처치는 없었어요" in text
-    assert "1:50까지 (쿨 약 50초)" in str(advice(first, haste=100))
+    assert "2:30까지 (쿨 약 100초)" in text and "처치는 없었어요" in text
+    assert "1:40까지 (쿨 약 50초)" in str(advice(first, haste=100))
     later = kill(100_000, 2, 6, [hit(2, 0)])
     assert "1:40에 이 시간을 써서 C6를 끊었어요" in str(advice(first, later)[0])
 
@@ -171,3 +171,11 @@ def test_long_range_enemy_never_comes_in(monkeypatch):
     still = {**LEAP, "description": "피해를 입힙니다."}
     monkeypatch.setitem(globals(), "KIT", read_skills([BIND, still, PLAIN, BLAST]))
     assert "싸움에 들어오면" not in str(advice(first))
+
+
+def test_window_is_dropped_when_the_ultimate_hits_again_inside_it():
+    first = kill(60_000, 6, 1, [hit(6, 3)])
+    again = kill(100_000, 6, 2, [hit(6, 3)])
+    assert "빠진 뒤 2:30까지" not in str(advice(first, again))
+    same_cast = kill(70_000, 6, 2, [hit(6, 3)])
+    assert "빠진 뒤" in str(advice(first, same_cast))

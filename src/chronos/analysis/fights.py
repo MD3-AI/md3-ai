@@ -18,6 +18,7 @@ from typing import Any
 
 from chronos.analysis.benchmarks import landed_rate
 from chronos.analysis.coaching import Coach, Skill, clock, scene, tip
+from chronos.analysis.haste import Haste
 
 BLUE, RED = 100, 200
 GAP_MS = 15_000  # 처치 사이가 이보다 길면 다른 교전
@@ -363,7 +364,12 @@ def review_match(
     items: Mapping[int, Any] | None = None,
 ) -> dict[str, Any]:
     view = MatchView(match, timeline, names, kits)
-    coach = Coach(view, place_of, lambda key, slot: landed_rate(normal, key, slot))
+    coach = Coach(
+        view,
+        place_of,
+        lambda key, slot: landed_rate(normal, key, slot),
+        Haste(view, match, items),
+    )
     fights = view.fights()
     rows = []
     for i, fight in enumerate(fights):

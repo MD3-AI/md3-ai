@@ -149,6 +149,7 @@ python -m PyInstaller --onefile --paths src --specpath build --add-data "$PWD\fr
 | 7 | `python run.py test` | 전체 테스트 실행 |
 | 8 | `python run.py lint` | 백엔드와 실행 도구 Ruff 검사 |
 | 9 | `python run.py trial` | 새 임시 DB에서 합성 분석 후 임시 DB 폐기 |
+| 10 | `python run.py grade` | 조언 채점 화면(`/grading`) 열기. Ctrl+C로 종료 |
 
 ### 백엔드 설정과 분석 로그
 
@@ -198,6 +199,7 @@ python -m uvicorn chronos.api.main:app --host 127.0.0.1 --port 8000
 
 ## 설계 문서
 
+- [리포트 검수 진단과 사용법](docs/HITL_REVIEW.md), [HITL 확장 설계서(제안)](docs/CHRONOS_COACH_HITL_DESIGN.md). P0~P1만 구현했고 P2~P5는 시작하지 않았다.
 - [첫날 공동 작업과 4주 실행 계획](docs/MVP_PLAN.md)에서 오동경(A)과 이종수(B)의 담당 범위, 버전과 모델 선정 근거를 확인한다.
 
 - [AGENTS.md](AGENTS.md): 코딩 에이전트용 개발 규칙, 구현 순서와 금지 범위.
