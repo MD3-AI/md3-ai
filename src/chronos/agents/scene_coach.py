@@ -21,7 +21,7 @@ from chronos.agents.advice_checks import (
 )
 from chronos.agents.llm import LLMClient
 
-PROMPT_VERSION = "scene-coach-5"
+PROMPT_VERSION = "scene-coach-6"
 MAX_ATTEMPTS = 2
 MAX_LESSONS = 6
 MAX_PRINCIPLES = 6
@@ -66,33 +66,98 @@ UNSEEN = re.compile(r"원콤|체력|웨이브\s*(의\s*)?(위치|상태)|시야|
 GUARANTEE = re.compile(r"무조건|승률|확률|틀림없|이길 수 있었|반드시 이")
 
 
+# "사망", "교전", "했을 때"는 모든 사망 장면에서 흔해 검색 근거로 쓰지 않는다.
+LOCATION = re.compile(
+    r"(?<![가-힣])(?:탑|미드|바텀|봇|강가|정글|본진)(?=에서|으로|에|의|쪽|라인|[이가는을를]|[^가-힣]|$)"
+)
+OBJECTIVE = re.compile(r"바론|드래곤|(?<![가-힣])용(?=을|이|의|에|[^가-힣]|$)|전령")
+TOPIC = re.compile(
+    r"마법\s*피해|물리\s*피해|고정\s*피해|골드|레벨|포탑|라인전|마법\s*저항력|\bCS",
+    re.IGNORECASE,
+)
+
+
+def _normalize(text: str) -> str:
+    return {"봇": "바텀", "드래곤": "용"}.get(text, text)
+
+
+def _relevance(scene: Mapping[str, Any], context: str, names: Sequence[str]) -> int:
+    facts = list(scene["facts"].values())
+    known = " ".join(facts)
+    # 역할이나 소속 라인에 등장하는 지명은 실제 사망 장소와 다를 수 있다.
+    place = scene.get("place") or known.split("에서", 1)[0]
+    score = 0
+    for pattern, source in ((LOCATION, place), (OBJECTIVE, known)):
+        wanted = {_normalize(w) for w in pattern.findall(context)}
+        if not wanted.issubset({_normalize(w) for w in pattern.findall(source)}):
+            return 0
+        score += 2 * len(wanted)
+
+    participants = set(scene.get("champions", ()))
+    mentioned = {
+        n
+        for n in participants.union(names)
+        if n
+        and re.search(
+            rf"(?<![가-힣]){re.escape(n)}(?=에게|한테|이|가|의|을|를|와|과|은|는|[^가-힣]|$)",
+            context,
+        )
+    }
+    if mentioned - participants or rule_problem(context, facts, ""):
+        return 0
+    score += 3 * len(mentioned)
+    if "혼자" in context:
+        if "같이 싸운 아군 없음" not in known:
+            return 0
+        score += 1
+    if "라인전" in context:
+        if (
+            re.search(r"라인전[이은]?\s*(끝|이후|종료)", context)
+            and "라인전 중" in known
+        ):
+            return 0
+        if "라인전 중" in context and "라인전은 이미 끝난" in known:
+            return 0
+    topics = {re.sub(r"\s+", "", t.upper()) for t in TOPIC.findall(context)}
+    if not topics.issubset(
+        {re.sub(r"\s+", "", t.upper()) for t in TOPIC.findall(known)}
+    ):
+        return 0
+    return score + len(topics)
+
+
 def pick_lessons(
-    scene: Mapping[str, Any], champion: str, lessons: Sequence[Mapping[str, Any]]
+    scene: Mapping[str, Any],
+    champion: str,
+    lessons: Sequence[Mapping[str, Any]],
+    names: Sequence[str] = (),
 ) -> list[Mapping[str, Any]]:
-    """같은 챔피언, 같은 라인 상황, 같은 상대일수록 먼저. 많아도 몇 개만 넣는다."""
-    text = " ".join(scene["facts"].values())
-
-    def score(x):
-        words = set(re.findall(r"[가-힣]{2,}", x["when"] + " " + x["title"]))
-        return (champion in x["who"]) * 5 + sum(w in text for w in words)
-
-    return sorted(lessons, key=lambda x: (-score(x), x["id"]))[:MAX_LESSONS]
+    """다른 챔피언 전용 조언은 빼고, 당시 장면 설명으로 관련성을 확인한다."""
+    ranked = []
+    for x in lessons:
+        who = x["who"].strip()
+        if who and who not in (champion, "공통", "전체"):
+            continue
+        context = f"{x['when']} {x['title']}".strip()
+        score = _relevance(scene, context, names)
+        if score:
+            ranked.append((score + 2 * (who == champion), x))
+    ranked.sort(key=lambda pair: (-pair[0], pair[1]["id"]))
+    return [x for _, x in ranked[:MAX_LESSONS]]
 
 
 def pick_principles(
-    scene: Mapping[str, Any], champion: str, principles: Sequence[Mapping[str, Any]]
+    scene: Mapping[str, Any],
+    champion: str,
+    principles: Sequence[Mapping[str, Any]],
+    names: Sequence[str] = (),
 ) -> list[Mapping[str, Any]]:
-    """상황에 적힌 낱말이 장면의 사실에 많이 나올수록 먼저. 점수가 같으면 최근 것 먼저.
-    조사("라인전이")가 붙어도 찾도록 낱말의 앞 두 글자만 본다."""
-    text = champion + " " + " ".join(scene["facts"].values())
-
-    def score(x):
-        return sum(
-            w in text
-            for w in set(re.findall(r"(?<![가-힣])[가-힣]{2}", x["situation"]))
-        )
-
-    return sorted(principles, key=score, reverse=True)[:MAX_PRINCIPLES]
+    """판단 기준은 상황만 검색한다. 점수가 같으면 입력 순서(최신순)를 유지한다."""
+    ranked = [
+        (_relevance(scene, x["situation"], [champion, *names]), x) for x in principles
+    ]
+    ranked.sort(key=lambda pair: -pair[0])
+    return [x for score, x in ranked if score][:MAX_PRINCIPLES]
 
 
 def principle_text(x: Mapping[str, Any]) -> str:

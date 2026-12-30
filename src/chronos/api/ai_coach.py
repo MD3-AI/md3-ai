@@ -81,8 +81,8 @@ def _run(engine, mid: str, champion: str, llm: LLMClient) -> None:
         out, used, followed, dropped = [], set(), set(), 0
         for i, scene in enumerate(scenes, 1):
             _say("working", f"AI가 죽은 장면을 분석하고 있습니다. {i} / {len(scenes)}")
-            picked = pick_lessons(scene, me.name, lessons)
-            rules = pick_principles(scene, me.name, principles)
+            picked = pick_lessons(scene, me.name, lessons, names)
+            rules = pick_principles(scene, me.name, principles, names)
             earlier = [x["do"] for x in out]
             answer = coach(scene, me.name, names, picked, llm, earlier, rules)
             if answer is None:

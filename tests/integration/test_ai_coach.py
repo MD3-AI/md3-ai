@@ -85,11 +85,11 @@ def test_rejects_claims_without_facts(advice, problem):
     assert check(answer(fact_ids=["F99"]), scene, [], [])[1] == ["json"]
 
 
-def test_same_champion_lessons_come_first():
+def test_only_related_champion_lessons():
     [scene] = death_scenes(view(), ITEMS, 1)
-    base = {"when": "", "title": ""}
+    base = {"when": "", "title": "미드"}
     rows = [{"id": "a", "who": "럭스", **base}, {"id": "b", "who": "아리", **base}]
-    assert [x["id"] for x in pick_lessons(scene, "아리", rows)] == ["b", "a"]
+    assert [x["id"] for x in pick_lessons(scene, "아리", rows)] == ["b"]
 
 
 @pytest.fixture
@@ -166,7 +166,7 @@ def test_similar_principles_come_first():
     rows = [{"id": str(i), "situation": "바론 앞에서 대치할 때"} for i in range(8)]
     rows.append({"id": "mid", "situation": "미드에서 제드에게 죽었을 때"})
     picked = pick_principles(scene, "아리", rows)
-    assert len(picked) == 6 and picked[0]["id"] == "mid"
+    assert [x["id"] for x in picked] == ["mid"]
 
 
 def test_bad_answers_are_retried_once_then_dropped(client, monkeypatch):
@@ -177,3 +177,80 @@ def test_bad_answers_are_retried_once_then_dropped(client, monkeypatch):
     # 실패해도 이전 결과는 남는다
     assert client.get("/grading/KR_1").json()["items"][0]["kind"] == "ai"
     assert client.post("/grading/KR_1/ai", json={"champion": "lux2"}).status_code == 422
+
+
+def test_no_padding_when_nothing_is_relevant(client, monkeypatch):
+    lessons = [
+        {
+            "id": "foreign",
+            "who": "럭스",
+            "when": "바텀",
+            "title": "용 싸움",
+            "lesson": "럭스 전용",
+            "do": "이전 행동",
+        },
+        {
+            "id": "wrong",
+            "who": "아리",
+            "when": "바텀",
+            "title": "바론",
+            "lesson": "다른 장소",
+            "do": "이전 행동",
+        },
+    ]
+    monkeypatch.setattr(ai_coach, "taught", lambda _: lessons)
+    client.post(
+        "/grading/principles",
+        json={"situation": "미드에서 골드 1500 이상", "judgment": "귀환"},
+    )
+    fake, state = run(client, monkeypatch, answer())
+    assert state["status"] == "ready"
+    [prompt] = fake.asked
+    assert "가르침:" not in prompt and "판단 기준:" not in prompt
+    assert "사실:" in prompt
+
+
+@pytest.mark.parametrize(
+    "situation",
+    [
+        "미드에서 럭스에게 죽었을 때",
+        "미드에서 골드 701 이상",
+        "바론 앞에서 대치할 때",
+        "사망했을 때",
+        "라인전이 끝난 뒤",
+    ],
+)
+def test_exclude_mismatched_context(situation):
+    [scene] = death_scenes(view(), ITEMS, 1)
+    rows = [{"id": "wrong", "situation": situation}]
+    assert not pick_principles(scene, "아리", rows, ["럭스"])
+
+
+def test_rank_before_limit_and_keep_stable_order():
+    [scene] = death_scenes(view(), ITEMS, 1)
+    rows = [{"id": str(i), "situation": "미드"} for i in range(7)]
+    rows.append({"id": "specific", "situation": "미드에서 제드에게 죽었을 때"})
+    rows.append({"id": "gold", "situation": "골드 700 이상"})
+    assert [r["id"] for r in pick_principles(scene, "아리", rows)] == [
+        "specific",
+        "0",
+        "1",
+        "2",
+        "3",
+        "4",
+    ]
+    assert pick_principles(scene, "아리", rows[-1:]) == rows[-1:]
+    lessons = [
+        {"id": str(i), "who": "아리", "when": "미드", "title": "죽음"} for i in range(8)
+    ]
+    assert len(pick_lessons(scene, "아리", lessons)) == 6
+
+
+def test_role_does_not_override_death_location():
+    scene = {
+        "place": "탑 라인",
+        "facts": {"F1": "탑 라인에서 아리(미드) 사망"},
+        "champions": ["아리"],
+    }
+    rows = [{"situation": "미드에서 사망"}, {"situation": "탑에서 사망"}]
+    assert pick_principles(scene, "아리", rows) == rows[1:]
