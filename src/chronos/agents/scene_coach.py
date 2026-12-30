@@ -4,7 +4,7 @@
 적는 즉시 다음 분석부터 반영되고, 지우면 바로 빠진다.
 
 순서: 장면의 사실 + 가르칠 내용 → 모델 → 검사 → 실패하면 한 번만 다시 → 그래도 실패하면 버린다.
-검사는 숫자·챔피언·근거 번호만 본다. 그럴듯한 거짓말은 놓칠 수 있어 사람이 채점한다.
+인용 근거의 수치와 일부 판단 조건을 확인한다. 그럴듯한 거짓말은 놓칠 수 있어 사람이 채점한다.
 """
 
 import json
@@ -13,9 +13,15 @@ from collections.abc import Mapping, Sequence
 from difflib import SequenceMatcher
 from typing import Any
 
+from chronos.agents.advice_checks import (
+    PLACES,
+    repeated_purchase,
+    rule_problem,
+    supported,
+)
 from chronos.agents.llm import LLMClient
 
-PROMPT_VERSION = "scene-coach-4"
+PROMPT_VERSION = "scene-coach-5"
 MAX_ATTEMPTS = 2
 MAX_LESSONS = 6
 MAX_PRINCIPLES = 6
@@ -24,6 +30,7 @@ MIN_CHARS, MAX_CHARS = 30, 400
 SYSTEM = """너는 리그 오브 레전드 복기 코치다. 끝난 경기에서 한 선수가 죽은 장면 하나를 보고 그 선수에게 짧게 조언한다.
 
 근거:
+- 수치와 장소를 쓰면 해당 사실을 fact_ids에 넣는다. 최소 수치는 최소라고 적고 인원은 아군과 적을 구분한다.
 - 이 장면에서 일어난 일은 "사실"에 적힌 것뿐이다. 체력, 원콤 여부, 스킬이 맞았는지, 웨이브, 시야, 쿨타임은 기록에 없으니 말하지 않는다.
 - "가르침"은 다른 장면을 보고 코치가 알려 준 판단 기준이다. 기준만 가져오고, 가르침에 나온 체력·위치·챔피언 이야기를 이 장면의 일로 옮기지 않는다. 조건이 맞지 않는 가르침은 쓰지 않는다.
 - "판단 기준"은 코치가 정한 일반 원칙이다. "상황"이 이 장면의 사실과 맞을 때만 따르고, 쓴 기준의 번호를 principle_ids 에 적는다. 상황에 숫자가 있으면 사실의 숫자와 먼저 비교한다(예: "골드 1500 이상"인데 사실이 "최소 900"이면 쓰지 않는다). 맞는지 사실로 알 수 없어도 쓰지 않는다.
@@ -43,7 +50,9 @@ JSON 으로만 답한다."""
 HINTS = {
     "json": "정해진 JSON 모양으로만 답한다",
     "length": "advice 를 두세 문장으로 쓴다",
-    "number": "사실에 없는 숫자를 지운다",
+    "number": "인용한 사실의 숫자, 단위, 최소 표현과 아군·적 구분을 그대로 유지한다",
+    "rule": "조건이 확인되지 않거나 행동이 반대인 판단 기준을 빼고 다시 쓴다",
+    "place": "현재 인용한 기록에 없는 위치를 지운다",
     "champion": "이 장면의 사실에 나오지 않는 챔피언을 지운다",
     "item": "사실에 나오지 않는 아이템 이름을 지운다",
     "not_korean": "한국어로만 쓴다",
@@ -126,10 +135,6 @@ def _schema(
     }
 
 
-def numbers(text: str) -> set[str]:
-    return set(re.findall(r"\d+", text))
-
-
 def check(
     raw: str,
     scene: Mapping[str, Any],
@@ -151,14 +156,22 @@ def check(
         taught = " ".join(principles[k] for k in rules)
     except (ValueError, KeyError, TypeError, AttributeError):
         return {}, ["json"]
-    text, known = why + " " + advice, " ".join(scene["facts"].values())
+    text = why + " " + advice
+    cited = [scene["facts"][key] for key in facts]
+    actions = [
+        principles[k].partition(" / 판단: ")[2].split(" / 이유: ")[0] for k in rules
+    ]
     problems = []
     if not MIN_CHARS <= len(advice) <= MAX_CHARS or not why:
         problems.append("length")
     if re.search(r"\b[FLP]\d+", text):
         problems.append("ids")
-    elif numbers(why) - numbers(known) or numbers(advice) - numbers(known + taught):
+    elif not supported(why, cited) or not supported(advice, cited + actions):
         problems.append("number")
+    if any(rule_problem(principles[k], cited, advice) for k in rules):
+        problems.append("rule")
+    if any(place not in " ".join(cited) for place in PLACES.findall(why)):
+        problems.append("place")
     if any(n in text and n not in scene["champions"] for n in names):
         problems.append("champion")
     if any(n in why or (n in advice and n not in taught) for n in scene["other_items"]):
@@ -168,7 +181,9 @@ def check(
     # 앞으로 할 행동에는 "체력이 충분할 때"라고 쓸 수 있다. 일어난 일로 말하는 것만 막는다
     if UNSEEN.search(why) or "원콤" in advice:
         problems.append("unseen")
-    if any(SequenceMatcher(None, advice, old).ratio() > 0.75 for old in earlier):
+    if repeated_purchase(advice, earlier) or any(
+        SequenceMatcher(None, advice, old).ratio() > 0.75 for old in earlier
+    ):
         problems.append("repeat")
     if GUARANTEE.search(text):
         problems.append("guarantee")
