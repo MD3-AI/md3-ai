@@ -139,6 +139,39 @@ def database_task(command, url=None):
         engine.dispose()
 
 
+def grading_ready(host: str, port: int) -> bool:
+    from http.client import HTTPConnection, HTTPException
+
+    connection = HTTPConnection(host, port, timeout=1)
+    try:
+        connection.request("GET", "/grading")
+        response = connection.getresponse()
+        return response.status == 200 and b"Chronos Coach" in response.read(1024)
+    except (OSError, HTTPException):
+        return False
+    finally:
+        connection.close()
+
+
+def open_grading(host: str, port: int) -> None:
+    import webbrowser
+
+    url = f"http://{host}:{port}/grading"
+    print(url, flush=True)
+    webbrowser.open(url)
+
+
+def wait_for_grading(host: str, port: int) -> None:
+    from time import sleep
+
+    for _ in range(80):
+        if grading_ready(host, port):
+            open_grading(host, port)
+            return
+        sleep(0.25)
+    print(f"채점 서버 시작 지연. 브라우저에서 http://{host}:{port}/grading 을 열어 주세요.")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", choices=MENU, nargs="?")
@@ -179,15 +212,14 @@ def main():
             os.environ.update(RIOT_API_KEY=key, RIOT_API_ENABLED="true")
         config = settings()
         if command == "grade":
-            import webbrowser
-            from threading import Timer
+            from threading import Thread
 
-            # 서버가 뜰 시간을 준다. 먼저 열리면 새로고침하면 된다
-            opener = Timer(
-                4, webbrowser.open, [f"http://{config.host}:{config.port}/grading"]
-            )
-            opener.daemon = True
-            opener.start()
+            if grading_ready(config.host, config.port):
+                open_grading(config.host, config.port)
+                return 0
+            Thread(
+                target=wait_for_grading, args=(config.host, config.port), daemon=True
+            ).start()
         return subprocess.call(
             [
                 sys.executable,
