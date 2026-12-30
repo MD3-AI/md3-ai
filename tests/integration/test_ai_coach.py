@@ -6,6 +6,7 @@ import time
 import pytest
 from fastapi.testclient import TestClient
 
+from chronos.agents import scene_questions
 from chronos.agents.llm import LLMError
 from chronos.agents.scene_coach import check, pick_lessons, pick_principles
 from chronos.analysis.death_facts import death_scenes
@@ -254,3 +255,42 @@ def test_role_does_not_override_death_location():
     }
     rows = [{"situation": "미드에서 사망"}, {"situation": "탑에서 사망"}]
     assert pick_principles(scene, "아리", rows) == rows[1:]
+
+
+def test_interview_reaches_coach_without_private_note(client, monkeypatch):
+    tip = client.get("/grading/KR_1").json()["items"][0]
+    path = f"/grading/KR_1/{tip['id']}"
+    grade = {"verdict": "unsure", "lesson": "기존 설명", "note": "비공개"}
+    client.put(path, json=grade).raise_for_status()
+    fake = FakeModel('{"focus":"timing"}')
+    monkeypatch.setattr(scene_questions, "question_model", lambda: fake)
+    question = client.post(path + "/question").json()
+    assert "시점" in question["question"] and tip["do"] in question["question"]
+    assert "unsure" in fake.asked[0] and "비공개" not in fake.asked[0]
+    qa = {**question, "answer": "합류 신호를 확인할 때까지 대기"}
+    assert (
+        client.put(path, json={**grade, "interview": {**qa, "answer": " "}}).status_code
+        == 422
+    )
+    client.put(path, json={**grade, "interview": qa}).raise_for_status()
+    client.put(path, json=grade).raise_for_status()
+    assert client.get("/grading/lessons").json()["lessons"][0]["interview"] == qa
+    model, state = run(client, monkeypatch, answer(lesson_ids=["L1"]))
+    assert state["status"] == "ready"
+    assert "비공개" not in model.asked[0]
+    assert qa["answer"] in model.asked[0] and "기존 설명" in model.asked[0]
+
+
+def test_interview_offline_and_no_grade_required(client, monkeypatch):
+    tip = client.get("/grading/KR_1").json()["items"][0]
+    path = f"/grading/KR_1/{tip['id']}"
+    monkeypatch.setattr(scene_questions, "question_model", lambda: FakeModel(None))
+    question = client.post(path + "/question").json()
+    assert question["source"] == "template"
+    assert client.get("/grading/export").json()["grades"] == []
+    assert client.post("/grading/KR_1/missing/question").status_code == 404
+    qa = {**question, "answer": "막타 직전까지 대기"}
+    client.put(path, json={"interview": qa}).raise_for_status()
+    assert client.get("/grading/summary").json()["total"]["lessons"] == 1
+    assert client.get("/grading/KR_1").json()["items"][0]["grade"]["interview"] == qa
+    assert client.put(path, json={"interview": None}).json()["grade"] is None

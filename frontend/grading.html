@@ -27,6 +27,8 @@ video{display:block;width:100%;aspect-ratio:16/9;background:#04080c;border-radiu
 table{border-collapse:collapse;width:100%;font-size:14px}th,td{text-align:right;padding:6px 8px;border-bottom:1px solid #273341}th:first-child,td:first-child{text-align:left}
 .scroll{overflow-x:auto}#recent button{display:block;width:100%;text-align:left;margin-top:8px}
 [hidden]{display:none!important}@media(max-width:820px){#work{grid-template-columns:minmax(0,1fr)}#left{position:static}}
+#interview{background:#122d35;border:1px solid #33726c;border-radius:14px;padding:16px;margin:16px 0}
+#question{white-space:pre-line;font-size:18px;line-height:1.6}#askNote{color:#86dfcf}
 </style>
 <main>
 <header><h1>조언 채점</h1><a href="/">경기 복기로 돌아가기</a></header>
@@ -48,7 +50,8 @@ table{border-collapse:collapse;width:100%;font-size:14px}th,td{text-align:right;
 <section id="grade" hidden>
 <div class="line bar">
 <select id="who" aria-label="채점할 챔피언"></select>
-<select id="only" aria-label="채점할 조언"><option value="todo">아직 채점 안 한 것</option><option value="ai">AI가 쓴 조언만</option><option value="all">모두</option><option value="done">내가 채점한 것</option><option value="edited">내가 고친 것</option><option value="lesson">AI에게 가르칠 내용 적은 것</option><option value="bad">틀림으로 채점한 것</option></select>
+<button id="askStart" type="button" class="primary">AI 연속 질문 시작</button>
+<select id="only" aria-label="채점할 조언"><option value="ask">AI 질문 · 미답변</option><option value="answered">내가 답한 질문</option><option value="todo" selected>아직 채점 안 한 것</option><option value="ai">AI가 쓴 조언만</option><option value="all">모두</option><option value="done">내가 채점한 것</option><option value="edited">내가 고친 것</option><option value="lesson">AI에게 가르칠 내용 적은 것</option><option value="bad">틀림으로 채점한 것</option></select>
 <label style="margin:0"><input type="checkbox" id="filmed"> 영상 있는 것만</label>
 <button id="ai" type="button" >AI로 분석하기 (시험 중)</button><button id="cut" type="button">장면 영상 만들기</button><button id="cutStop" type="button" hidden>그만 만들기</button><button id="link" type="button">다른 영상 연결</button><input hidden type="file" id="file" accept="video/mp4,video/webm,.mp4,.webm">
 </div>
@@ -68,6 +71,14 @@ table{border-collapse:collapse;width:100%;font-size:14px}th,td{text-align:right;
 <div class="card" id="card">
 <p id="where" class="note"></p><h2 id="title"></h2><p id="when" class="note"></p><p id="do"></p>
 <details id="basis" class="note" hidden><summary>AI가 본 기록과 가르침</summary><ul id="facts"></ul></details>
+<section id="interview" hidden>
+<div id="askNote" class="note" role="status"></div>
+<h3 id="question"></h3>
+<label for="reply">내 답변 · 선택할 행동과 이유</label>
+<textarea id="reply" rows="3" maxlength="1000" placeholder="예) 합류가 늦으니 싸우지 말고 포탑 쪽으로 빠져야 해요."></textarea>
+<p class="note">저장한 답변은 다음 AI 분석에서 참고합니다. 판단하기 어렵다면 건너뛰세요.</p>
+<div class="line"><button id="submitReply" type="button" class="primary">답변 저장 후 다음 질문 →</button><button id="skipReply" type="button">건너뛰기</button></div>
+</section>
 <div id="verdicts" role="group" aria-label="판정"></div>
 <div id="reasonBox"><label id="reasonLabel">무엇이 문제인가요? (여러 개 가능)</label><div id="reasons" class="line" role="group" aria-labelledby="reasonLabel"></div></div>
 <label for="edited">조언 고치기</label><textarea id="edited" rows="4" maxlength="1000"></textarea>
@@ -114,7 +125,7 @@ function find([from,to],i){
  return null
 }
 const scenes=i=>i.clips.map(c=>find(c,i)).filter(Boolean);
-const blank=()=>({verdict:null,reasons:[],edited:'',note:'',lesson:''});
+const blank=()=>({interview:null,verdict:null,reasons:[],edited:'',note:'',lesson:''});
 function draft(i){return i.draft??={...blank(),...Object.fromEntries(Object.entries(i.grade||{}).filter(([k])=>k in blank()))}}
 function about(i){
  const names=i.who.split(', '),[side,who]=$('who').value.split('|');
@@ -124,13 +135,76 @@ function about(i){
 function inScope(i){
  return about(i)&&!(($('filmed').checked||i.kind==='check')&&!scenes(i).length)
 }
+const asking=()=>$('only').value==='ask';
+function priority(i){
+ const d=draft(i);
+ if(d.verdict==='unsure')return 0;
+ if(d.verdict==='bad')return 1;
+ if(i.kind==='check'||d.verdict==='unseen')return 2;
+ if(i.kind==='ai'&&!(i.ai?.facts?.length>1))return 3;
+ return 4;
+}
+function startQuestions(){
+ $('only').value=asking()?'all':'ask';
+ rebuild(null);
+}
+$('askStart').onclick=startQuestions;
+let questionTicket=0;
+async function displayQuestion(i){
+ const id=++questionTicket, d=draft(i), previous=d.interview;
+ $('interview').hidden=!asking()&&!previous;
+ if($('interview').hidden)return;
+ $('reply').value=i.replyDraft??previous?.answer??'';
+ $('skipReply').hidden=!asking();
+ $('submitReply').textContent=asking()?'답변 저장 후 다음 질문 →':'답변 수정 저장';
+ $('submitReply').disabled=true;
+ $('askNote').textContent='장면 기록을 읽고 있어요…';
+ $('question').textContent='';
+ try{
+  const q=previous||i.pendingQuestion||await api('/grading/'+data.match_id+'/'+i.id+'/question','POST');
+  if(id!==questionTicket||item!==i)return;
+  i.pendingQuestion=q;
+  $('question').textContent=q.question;
+  const reason=['애매함으로 채점','틀림으로 채점','영상 확인 필요','AI 근거 부족','판단 기준 확인'][priority(i)];
+  $('askNote').textContent=reason+' · '+(q.source==='template'?'기본 질문':'AI 질문 · '+q.source);
+  $('submitReply').disabled=false
+ }catch(e){
+  if(id===questionTicket&&item===i)$('askNote').textContent=e.message+' · 건너뛰거나 다시 시작하세요.'
+ }
+}
+$('reply').oninput=()=>{if(item)item.replyDraft=$('reply').value};
+$('submitReply').onclick=async()=>{
+ const target=item,answer=$('reply').value.trim();
+ if(!target?.pendingQuestion||!answer){$('askNote').textContent='답변을 입력하거나 건너뛰세요.';return}
+ const d=draft(target),old=d.interview;
+ d.interview={...target.pendingQuestion,answer};
+ $('submitReply').disabled=true;
+ const ok=await save();
+ if(ok===false)d.interview=old;
+ if(item!==target)return;
+ $('submitReply').disabled=false;
+ if(ok===false)return;
+ target.replyDraft=answer;
+ summary();
+ if(asking())move(1);
+ else $('askNote').textContent='답변을 수정했습니다.'
+};
+$('skipReply').onclick=()=>move(1);
 function rebuild(keep){
  const only=$('only').value;
- list=data.items.filter(i=>{const d=draft(i);return inScope(i)&&(only==='all'||(only==='todo'&&!d.verdict)||(only==='done'&&d.verdict)||(only==='ai'&&i.kind==='ai')||(only==='edited'&&d.edited)||(only==='lesson'&&d.lesson)||(only==='bad'&&d.verdict==='bad'))});
+ $('askStart').textContent=asking()?'연속 질문 종료':'AI 연속 질문 시작';
+ $('empty').textContent=asking()?'이번 질문을 마쳤습니다. 건너뛴 질문은 연속 질문을 다시 시작하면 볼 수 있습니다.':'이 조건에 남은 조언이 없습니다.';
+ list=data.items.filter(i=>{const d=draft(i);return inScope(i)&&((only==='ask'&&!d.interview&&d.verdict!=='good')||(only==='answered'&&d.interview)||only==='all'||(only==='todo'&&!d.verdict)||(only==='done'&&d.verdict)||(only==='ai'&&i.kind==='ai')||(only==='edited'&&d.edited)||(only==='lesson'&&(d.lesson||d.interview))||(only==='bad'&&d.verdict==='bad'))});
+ if(asking())list.sort((a,b)=>priority(a)-priority(b));
  index=Math.max(0,list.indexOf(keep));show()
 }
 function progress(){
  const all=data.items.filter(inScope),done=all.filter(i=>draft(i).verdict).length;
+ if(asking()){
+  $('progress').max=list.length||1;$('progress').value=index;
+  $('count').textContent='질문 '+Math.min(index+1,list.length)+' / '+list.length+' · 답변 '+list.filter(i=>draft(i).interview).length+'개 · 애매한 장면부터 묻습니다.';
+  return
+ }
  $('progress').max=all.length||1;$('progress').value=done;
  $('count').textContent='채점 '+done+' / '+all.length+(list.length?' · 지금 목록 '+(index+1)+' / '+list.length:'')+(data.outdated?' · 규칙이 바뀌어 지금은 나오지 않는 조언의 채점 '+data.outdated+'개는 결과에 남아 있습니다.':'')
 }
@@ -206,6 +280,7 @@ function show(){
  item=list[index]||null;$('card').hidden=!item;$('empty').hidden=!!item;$('saved').textContent='';progress();
  $('clips').replaceChildren();$('replay').replaceChildren();
  if(!item){stop();$('videoNote').textContent='';return}
+ displayQuestion(item);
  const d=draft(item);
  $('where').textContent=(item.side==='blue'?'블루 팀':'레드 팀')+' · '+item.group+(item.group==='교전'?' · '+clock(item.at_ms):'')+' · '+item.title;
  $('title').textContent=item.who+' · '+(KIND[item.kind]||item.kind);
@@ -214,6 +289,7 @@ function show(){
  $('facts').replaceChildren(...(ai?[...ai.facts,...(ai.principles||[]).map(t=>'판단 기준 · '+t),...ai.lessons.map(t=>'가르침: '+t)]:[]).map(t=>el('li',t)));
  $('edited').value=d.edited||item.do;$('note').value=d.note;$('lesson').value=d.lesson;buttons();
  $('prev').disabled=index===0;
+ $('next').hidden=asking();
  for(const c of item.clips.filter(c=>!find(c,item))){const b=el('button','롤 리플레이로 '+clock(c[0])+' 보기');b.type='button';b.onclick=()=>replay(c[0]);$('replay').append(b)}
  const found=scenes(item);
  for(const s of found){const b=el('button','▶ '+clock(s.at));b.type='button';b.onclick=()=>play(s,b);$('clips').append(b)}
@@ -243,7 +319,10 @@ function save(){
 async function move(step){
  const from=item;if(!from)return;
  if(await save()===false||item!==from)return;
- if(index+step>=list.length){rebuild(null);summary();return}
+ if(index+step>=list.length){
+  if(asking()){index=list.length;show()}else rebuild(null);
+  summary();return
+ }
  index=Math.max(0,index+step);show()
 }
 function judge(key){
@@ -259,7 +338,7 @@ $('restore').onclick=()=>{$('edited').value=item.do;save()};
 $('prev').onclick=()=>move(-1);$('next').onclick=()=>move(1);
 for(const id of ['who','only','filmed'])$(id).onchange=()=>rebuild(item);
 document.onkeydown=e=>{
- if(!item||linking||e.ctrlKey||e.altKey||e.metaKey||e.repeat||/^(INPUT|TEXTAREA|SELECT|VIDEO)$/.test(e.target.tagName))return;
+ if(!item||asking()||linking||e.ctrlKey||e.altKey||e.metaKey||e.repeat||/^(INPUT|TEXTAREA|SELECT|VIDEO)$/.test(e.target.tagName))return;
  const v=Object.keys(VERDICT)[+e.key-1];
  if(v)judge(v);else if(e.key==='ArrowRight')move(1);else if(e.key==='ArrowLeft'){if(index)move(-1)}
  else if(e.key===' '&&e.target.tagName!=='BUTTON'&&scene){if(video.paused)video.play().catch(()=>{});else video.pause()}

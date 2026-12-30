@@ -60,7 +60,7 @@ def summarize(grades: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
             if g["verdict"]:
                 counts[g["verdict"]] += 1
             counts["edited"] += bool(g["edited"])
-            counts["lessons"] += bool(g.get("lesson"))
+            counts["lessons"] += bool(g.get("lesson") or g.get("interview"))
         for reason in g["reasons"]:
             reasons[reason] = reasons.get(reason, 0) + 1
     for counts in (total, *kinds.values()):

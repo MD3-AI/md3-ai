@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import delete, select
 from sqlalchemy.dialects.sqlite import insert
 
+from chronos.agents.scene_questions import ask
 from chronos.api.ai_coach import saved_advice
 from chronos.api.match_review import load_review
 from chronos.api.principles import all_principles
@@ -23,8 +24,16 @@ PICKS = ROOT / "data/grading_matches.json"
 router = APIRouter(prefix="/grading", dependencies=[Depends(local_only)])
 
 
+class Interview(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    question: str = Field(min_length=1, max_length=180)
+    answer: str = Field(min_length=1, max_length=1000)
+    source: str = Field(min_length=1, max_length=150)
+
+
 class Grade(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    interview: Interview | None = None
     verdict: Literal["good", "unsure", "bad", "unseen"] | None = None
     reasons: list[Literal["fact", "context", "obvious", "wording"]] = Field(
         default_factory=list, max_length=4
@@ -110,10 +119,11 @@ def lessons(request: Request):
             "corrected": g["edited"] or None,
             "verdict": g["verdict"],
             "reasons": g["reasons"],
-            "lesson": g["lesson"],
+            "lesson": g.get("lesson", ""),
+            "interview": g.get("interview"),
         }
         for g in saved(request)
-        if g.get("lesson")
+        if g.get("lesson") or g.get("interview")
     ]
     return JSONResponse(
         {
@@ -144,6 +154,16 @@ def match_items(mid: str, request: Request):
     }
 
 
+@router.post("/{mid}/{advice_id}/question")
+def question(mid: str, advice_id: str, request: Request):
+    _, items = items_of(mid, request)
+    item = next((i for i in items if i["id"] == advice_id), None)
+    if not item:
+        raise HTTPException(404, "경기를 다시 열어 주세요.")
+    grade = next((g for g in saved(request, mid) if g["advice_id"] == advice_id), {})
+    return ask(item, grade.get("verdict"))
+
+
 @router.put("/{mid}/{advice_id}")
 def save(mid: str, advice_id: str, body: Grade, request: Request):
     _, items = items_of(mid, request)
@@ -155,6 +175,9 @@ def save(mid: str, advice_id: str, body: Grade, request: Request):
         data["edited"] = ""  # 고친 내용이 원래 문장과 같다
     where = (table.c.match_id == mid) & (table.c.advice_id == advice_id)
     with request.app.state.engine.begin() as db:
+        if "interview" not in body.model_fields_set:
+            old = db.scalar(select(table.c.data).where(where))
+            data["interview"] = (old or {}).get("interview")
         if not any(data.values()):
             db.execute(delete(table).where(where))
             return {"grade": None}

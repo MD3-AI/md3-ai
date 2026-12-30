@@ -50,14 +50,22 @@ def taught(engine) -> list[dict]:
     """사람이 고치거나 설명을 적은 조언 전부. 개인 메모는 넣지 않는다."""
     with engine.connect() as db:
         rows = [(r.advice_id, r.data) for r in db.execute(select(advice_grades))]
+
+    def explanation(g):
+        parts = [g["lesson"]] if g.get("lesson") else []
+        if qa := g.get("interview"):
+            parts.append("채점자 답변: " + qa["answer"])
+        return "\n".join(parts)
+
     return [
         {
             "id": key,
             **{k: g["original"][k] for k in ("who", "when", "title", "do")},
-            **{k: g.get(k) for k in ("verdict", "edited", "lesson")},
+            **{k: g.get(k) for k in ("verdict", "edited")},
+            "lesson": explanation(g),
         }
         for key, g in rows
-        if g.get("lesson") or g.get("edited")
+        if g.get("lesson") or g.get("edited") or g.get("interview")
     ]
 
 
