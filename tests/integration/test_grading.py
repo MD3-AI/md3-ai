@@ -188,3 +188,58 @@ def test_local_archive_alignment(client, monkeypatch, tmp_path):
     session["sync"]["status"] = "warning"
     (folder / "session.json").write_text(json.dumps(session))
     assert client.get(path).json()["items"] == []
+
+
+def test_action_rating_separate_from_advice(client, url):
+    tips = client.get("/grading/KR_1").json()["items"]
+    paths = [f"/grading/KR_1/{t['id']}" for t in tips]
+    first = {
+        "fight": {
+            "score": 3,
+            "confidence": "medium",
+            "rationale": "진입과 후퇴 모두 합리적",
+        },
+        "vision": {"score": "N/A", "missing": "와드 위치"},
+    }
+    client.put(paths[0], json={"rubric": first}).raise_for_status()
+    client.put(
+        paths[1], json={"rubric": {"fight": {"score": "N/A"}}}
+    ).raise_for_status()
+    summary = client.get("/grading/summary").json()
+    assert summary["total"]["judged"] == 0
+    assert summary["rubric"] == {
+        "fight": {"rated": 1, "na": 1, "average": 3},
+        "vision": {"rated": 0, "na": 1, "average": None},
+    }
+    client.put(paths[0], json={"verdict": "bad"}).raise_for_status()
+    client.put(paths[0], json={"rubric": first}).raise_for_status()
+    with TestClient(create_app(url), base_url="http://127.0.0.1") as again:
+        grade = again.get("/grading/KR_1").json()["items"][0]["grade"]
+        assert grade["rubric"]["vision"]["missing"] == "와드 위치"
+        assert grade["rubric"]["fight"]["score"] == 3 and grade["verdict"] == "bad"
+        assert any(
+            g["rubric"] == grade["rubric"]
+            for g in again.get("/grading/export").json()["grades"]
+        )
+        again.put(paths[0], json={"verdict": "bad", "rubric": {}}).raise_for_status()
+        assert (
+            again.get("/grading/summary").json()["rubric"]["fight"]["average"] is None
+        )
+
+
+@pytest.mark.parametrize(
+    "rating",
+    [
+        {"lane": {"score": 0}},
+        {"lane": {"score": 6}},
+        {"lane": {"score": True}},
+        {"lane": {"score": "3"}},
+        {"other": {"score": 4}},
+        {"vision": {"score": None}},
+        {"skill": {"score": 3, "confidence": "certain"}},
+    ],
+)
+def test_invalid_action_rating(client, rating):
+    tip = client.get("/grading/KR_1").json()["items"][0]
+    response = client.put(f"/grading/KR_1/{tip['id']}", json={"rubric": rating})
+    assert response.status_code == 422

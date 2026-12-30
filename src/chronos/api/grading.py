@@ -4,11 +4,11 @@ import json
 import re
 from collections import defaultdict
 from datetime import UTC, datetime
-from typing import Literal
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StrictInt
 from sqlalchemy import delete, select
 from sqlalchemy.dialects.sqlite import insert
 
@@ -34,9 +34,31 @@ class Interview(BaseModel):
     source: str = Field(min_length=1, max_length=150)
 
 
+Category = Literal[
+    "lane", "fight", "position", "skill", "vision", "objective", "macro", "recall"
+]
+Explanation = Annotated[str, Field(max_length=600)]
+
+
+class ActionRating(BaseModel):
+    """실제 행동 평가. 점수 미입력은 항목 자체를 생략하고 N/A는 별도 집계한다."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    score: Annotated[StrictInt, Field(ge=1, le=5)] | Literal["N/A"]
+    confidence: Literal["high", "medium", "low", "unknown"] = "unknown"
+    action: Explanation = ""
+    risk: Explanation = ""
+    benefit: Explanation = ""
+    response: Explanation = ""
+    alternative: Explanation = ""
+    rationale: Explanation = ""
+    missing: Explanation = ""
+
+
 class Grade(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     interview: Interview | None = None
+    rubric: dict[Category, ActionRating] = Field(default_factory=dict)
     verdict: Literal["good", "unsure", "bad", "unseen"] | None = None
     reasons: list[Literal["fact", "context", "obvious", "wording"]] = Field(
         default_factory=list, max_length=4
@@ -81,7 +103,19 @@ def summary(request: Request):
     counts: dict[str, int] = {}
     for r in rows:
         counts[r["match_id"]] = counts.get(r["match_id"], 0) + 1
-    return {**summarize(rows), "matches": counts}
+    scores = defaultdict(list)
+    for row in rows:
+        for category, rating in row.get("rubric", {}).items():
+            scores[category].append(rating["score"])
+    rubric = {}
+    for category, values in scores.items():
+        numeric = [x for x in values if x != "N/A"]
+        rubric[category] = {
+            "rated": len(numeric),
+            "na": len(values) - len(numeric),
+            "average": round(sum(numeric) / len(numeric), 2) if numeric else None,
+        }
+    return {**summarize(rows), "matches": counts, "rubric": rubric}
 
 
 @router.get("/matches")
@@ -239,9 +273,13 @@ def save(mid: str, advice_id: str, body: Grade, request: Request):
         data["edited"] = ""  # 고친 내용이 원래 문장과 같다
     where = (table.c.match_id == mid) & (table.c.advice_id == advice_id)
     with request.app.state.engine.begin() as db:
-        if "interview" not in body.model_fields_set:
-            old = db.scalar(select(table.c.data).where(where))
-            data["interview"] = (old or {}).get("interview")
+        missing = {"interview", "rubric"} - body.model_fields_set
+        if body.model_fields_set == {"rubric"}:
+            missing.update({"verdict", "reasons", "edited", "note", "lesson"})
+        if missing:
+            old = db.scalar(select(table.c.data).where(where)) or {}
+            for key in missing:
+                data[key] = old.get(key, data[key])
         if not any(data.values()):
             db.execute(delete(table).where(where))
             return {"grade": None}
