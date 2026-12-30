@@ -33,6 +33,11 @@ table{border-collapse:collapse;width:100%;font-size:14px}th,td{text-align:right;
 <main>
 <header><h1>조언 채점</h1><a href="/">경기 복기로 돌아가기</a></header>
 <form class="line bar" id="open"><input id="matchId" placeholder="닉네임#태그 또는 KR_8205877998" aria-label="닉네임과 태그 또는 경기 번호" maxlength="64" autocomplete="off"><button class="primary" id="run">경기 분석하기</button></form>
+<section class="card bar"><h2>미해결 질문</h2>
+<div class="line"><button id="archiveAsk" class="primary" type="button">저장된 전 경기 질문</button>
+<button id="localAsk" type="button">경기 번호 없는 녹화 질문</button>
+<label style="margin:0"><input type="checkbox" id="autoAsk" checked> 애매한 장면 자동 질문</label></div>
+<p class="note">채점·AI 조언이 남은 경기에서 답하지 않은 장면을 모읍니다. 별도 녹화는 체력 0 직전 영상을 보여 줍니다. AI는 기록으로 질문하고 영상은 직접 확인합니다.</p></section>
 <p id="status" class="note" role="status">경기를 분석해 조언을 하나씩 보여 줍니다. 채점은 이 PC에만 저장됩니다.</p>
 <p id="error" role="alert"></p>
 <section id="picks" class="card" hidden><h2>채점할 경기</h2><div id="pickRows" class="line"></div></section>
@@ -112,12 +117,14 @@ async function api(path,method='GET',body){
 const chosen=()=>Object.keys(data.champions).find(k=>data.champions[k]===$('who').value.split('|')[1]);
 // 조언이 말하는 챔피언. 서포터·정글이나 팀 전체를 말하면 그 팀 시야로 싸움을 비춘 영상을 쓴다
 function subjects(i){
+ if(data.archive)return [];
  const names=i.who.split(', '),keys=names.filter(n=>data.teams[i.side].includes(n)).map(n=>Object.keys(data.champions).find(k=>data.champions[k]===n)),mine=chosen();
  return keys.length?keys.sort((a,b)=>(b===mine)-(a===mine)):[i.side]
 }
 function find([from,to],i){
  // 잘라 둔 장면은 조언의 주인공을 따라간 것만 쓴다. 다른 챔피언의 영상으로 대신하지 않는다
- const want=subjects(i),order=[...want.flatMap(k=>footage.filter(f=>f.champion===k)),...footage.filter(f=>!f.champion)];
+ const videos=i.videos||footage;
+ const want=subjects(i),order=data.archive?videos.filter(f=>!f.champion||f.champion===i.subject||f.champion===i.side):[...want.flatMap(k=>videos.filter(f=>f.champion===k)),...videos.filter(f=>!f.champion)];
  for(const f of order){
   const a=Math.max(from,f.start_ms),b=Math.min(to,f.end_ms??Infinity);
   if(b-a>=(to-from)*.6)return {f,at:a,from:(a+f.offset_ms)/1000,to:(b+f.offset_ms)/1000}
@@ -128,13 +135,17 @@ const scenes=i=>i.clips.map(c=>find(c,i)).filter(Boolean);
 const blank=()=>({interview:null,verdict:null,reasons:[],edited:'',note:'',lesson:''});
 function draft(i){return i.draft??={...blank(),...Object.fromEntries(Object.entries(i.grade||{}).filter(([k])=>k in blank()))}}
 function about(i){
+ if(data.archive)return true;
  const names=i.who.split(', '),[side,who]=$('who').value.split('|');
  if(side&&i.side!==side)return false;
  return !who||names.includes(who) // 한 명을 고르면 그 챔피언의 조언만 보인다
 }
 function inScope(i){
- return about(i)&&!(($('filmed').checked||i.kind==='check')&&!scenes(i).length)
+ return about(i)&&!(($('filmed').checked||(i.kind==='check'&&!asking()))&&!scenes(i).length)
 }
+const autoAsk=$('autoAsk');
+try{autoAsk.checked=localStorage.getItem('chronos.autoAsk')!=='off'}catch{}
+autoAsk.onchange=()=>{try{localStorage.setItem('chronos.autoAsk',autoAsk.checked?'on':'off')}catch{}};
 const asking=()=>$('only').value==='ask';
 function priority(i){
  const d=draft(i);
@@ -161,7 +172,7 @@ async function displayQuestion(i){
  $('askNote').textContent='장면 기록을 읽고 있어요…';
  $('question').textContent='';
  try{
-  const q=previous||i.pendingQuestion||await api('/grading/'+data.match_id+'/'+i.id+'/question','POST');
+  const q=previous||i.pendingQuestion||await api('/grading/'+(i.mid||data.match_id)+'/'+i.id+'/question','POST');
   if(id!==questionTicket||item!==i)return;
   i.pendingQuestion=q;
   $('question').textContent=q.question;
@@ -229,7 +240,7 @@ let replayTicket=0;
 async function replay(at){
  const mine=++replayTicket,note=t=>{if(mine===replayTicket)$('replayNote').textContent=t};video.pause();
  try{
-  let s=await api('/grading/'+data.match_id+'/replay','POST',{at_ms:at});
+  let s=await api('/grading/'+(item.mid||data.match_id)+'/replay','POST',{at_ms:at});
   while(s.status==='working'&&mine===replayTicket){note(s.message);await new Promise(r=>setTimeout(r,1500));s=await api('/grading/replay/status')}
   note(s.message)
  }catch(e){note(e.message)}
@@ -282,7 +293,7 @@ function show(){
  if(!item){stop();$('videoNote').textContent='';return}
  displayQuestion(item);
  const d=draft(item);
- $('where').textContent=(item.side==='blue'?'블루 팀':'레드 팀')+' · '+item.group+(item.group==='교전'?' · '+clock(item.at_ms):'')+' · '+item.title;
+ $('where').textContent=(item.mid?item.mid+' · ':'')+(item.side==='local'?'개인 녹화':item.side==='blue'?'블루 팀':'레드 팀')+' · '+item.group+(item.group==='교전'?' · '+clock(item.at_ms):'')+' · '+item.title;
  $('title').textContent=item.who+' · '+(KIND[item.kind]||item.kind);
  $('when').textContent='기록 · '+item.when;$('do').textContent=item.do;
  const ai=item.ai;$('basis').hidden=!ai;
@@ -290,7 +301,7 @@ function show(){
  $('edited').value=d.edited||item.do;$('note').value=d.note;$('lesson').value=d.lesson;buttons();
  $('prev').disabled=index===0;
  $('next').hidden=asking();
- for(const c of item.clips.filter(c=>!find(c,item))){const b=el('button','롤 리플레이로 '+clock(c[0])+' 보기');b.type='button';b.onclick=()=>replay(c[0]);$('replay').append(b)}
+ for(const c of item.clips.filter(c=>item.side!=='local'&&!find(c,item))){const b=el('button','롤 리플레이로 '+clock(c[0])+' 보기');b.type='button';b.onclick=()=>replay(c[0]);$('replay').append(b)}
  const found=scenes(item);
  for(const s of found){const b=el('button','▶ '+clock(s.at));b.type='button';b.onclick=()=>play(s,b);$('clips').append(b)}
  if(found.length)play(found[0],$('clips').firstChild);
@@ -298,7 +309,7 @@ function show(){
 }
 // 저장은 순서대로 한 번에 하나씩 보내 늦게 도착한 옛 값이 새 값을 덮지 않게 한다
 function save(){
- const target=item,mid=data.match_id;if(!target)return queue;
+ const target=item,mid=target?.mid||data.match_id;if(!target)return queue;
  const d=draft(target),text=$('edited').value.trim();
  d.edited=text===target.do.trim()?'':text;d.note=$('note').value.trim();d.lesson=$('lesson').value.trim();
  const body={...d,reasons:['bad','unsure'].includes(d.verdict)?[...d.reasons]:[]},key=JSON.stringify(body);
@@ -320,13 +331,17 @@ async function move(step){
  const from=item;if(!from)return;
  if(await save()===false||item!==from)return;
  if(index+step>=list.length){
-  if(asking()){index=list.length;show()}else rebuild(null);
+  if(asking()){index=list.length;show();$('status').textContent='질문 완료 · 저장한 답변 '+list.filter(i=>draft(i).interview).length+'개 · 건너뜀 '+list.filter(i=>!draft(i).interview).length+'개'}else rebuild(null);
   summary();return
  }
  index=Math.max(0,index+step);show()
 }
-function judge(key){
- const d=draft(item);d.verdict=d.verdict===key?null:key;buttons();save();progress()
+async function judge(key){
+ const from=item,d=draft(item);d.verdict=d.verdict===key?null:key;buttons();progress();
+ if(await save()===false||from!==item||!autoAsk.checked||asking()||d.interview)return;
+ if(['unsure','bad','unseen'].includes(d.verdict)){
+  $('only').value='ask'; rebuild(item)
+ }
 }
 Object.entries(VERDICT).forEach(([key,label],n)=>{const b=el('button',(n+1)+' · '+label);b.type='button';b.dataset.key=key;b.onclick=()=>judge(key);$('verdicts').append(b)});
 for(const [key,label] of Object.entries(REASON)){
@@ -410,6 +425,28 @@ async function picks(){
   $('pickRows').replaceChildren(...rows.map(m=>{const b=el('button',m.label+(m.graded?' · 채점 '+m.graded+'개':''));b.type='button';b.title=m.id;b.setAttribute('aria-pressed',String(data?.match_id===m.id));b.onclick=()=>{$('matchId').value=m.id;load(m.champion||'')};return b}))
  }catch{$('picks').hidden=true}
 }
+function archiveControls(on){
+ for(const id of ['who','ai','link','cut'])$(id).hidden=on;
+}
+async function openArchive(recordings){
+ const mine=++ticket;
+ if(item&&await save()===false)return;
+ if(mine!==ticket)return;
+ $('status').textContent='미답변 장면을 모으고 있습니다…';
+ try{
+  const result=await api('/grading/questions/archive?recordings='+recordings);
+  if(mine!==ticket)return;
+  stop();item=null;footage=[];linking=false;$('linkBox').hidden=true;
+  data={...result,archive:true,champions:{},teams:{blue:[],red:[]}};
+  archiveControls(true);$('grade').hidden=false;$('only').value='ask';$('filmed').checked=false;
+  $('recent').replaceChildren();$('error').textContent='';$('aiNote').textContent='';$('cutNote').textContent='';
+  rebuild(null);
+  $('status').textContent=(recordings?'경기 번호 없는 녹화':'저장된 경기')+' '+result.matches+'개 · 미답변 '+list.length+'개'+(result.skipped?' · 불러오기 오류 '+result.skipped+'건':'');
+  if(!result.items.length)$('empty').textContent=recordings?'동기화된 녹화에서 질문할 구간을 찾지 못했습니다.':'저장된 채점이나 AI 조언이 없습니다. 경기 번호나 닉네임으로 경기를 열어 주세요.';
+ }catch(e){if(mine===ticket)$('status').textContent=e.message}
+}
+$('archiveAsk').onclick=()=>openArchive(false);
+$('localAsk').onclick=()=>openArchive(true);
 async function load(champion=''){
  const text=$('matchId').value.trim(),id=text.toUpperCase().replace('-','_'),mine=++ticket;
  const status=t=>{$('status').textContent=t};
@@ -427,7 +464,7 @@ async function load(champion=''){
   status('경기를 분석하고 영상을 찾고 있습니다…');
   const [found,clips]=await Promise.all([api('/grading/'+id),api('/matches/'+id+'/footage').catch(()=>({items:[],unread:[]}))]);
   if(mine!==ticket)return;
-  data=found;footage=clips.items;
+  archiveControls(false);data=found;footage=clips.items;
   $('who').replaceChildren(new Option('모든 챔피언',''),...['blue','red'].flatMap(s=>[new Option((s==='blue'?'블루':'레드')+' 팀 전체',s+'|'),...data.teams[s].map(n=>new Option((s==='blue'?'블루 · ':'레드 · ')+n,s+'|'+n))]));
   const name=data.champions[champion];if(name)$('who').value=(data.teams.red.includes(name)?'red':'blue')+'|'+name;
   const videos=footage.length;
@@ -435,12 +472,17 @@ async function load(champion=''){
   const written=data.items.some(i=>i.kind==='ai'&&about(i));
   $('only').value=written?'ai':'todo';$('filmed').checked=!written&&videos>0;$('grade').hidden=false;
   status(id+' · 조언 '+data.items.length+'개 · '+(videos?'장면 영상 '+videos+'개 있음':clips.unread.length?'영상은 있지만 경기 시각을 읽지 못했습니다. 직접 연결하세요.':'이 PC에 이 경기의 영상이 없습니다. 직접 연결할 수 있습니다.'));
+  if(autoAsk.checked&&data.items.some(i=>about(i)&&!draft(i).interview&&draft(i).verdict!=='good'&&priority(i)<4)){
+   $('filmed').checked=false;$('only').value='ask'
+  }
   rebuild(null);picks()
  }catch(e){if(mine===ticket)status(e.message)}
  finally{if(mine===ticket)$('run').disabled=false}
 }
 $('open').onsubmit=e=>{e.preventDefault();load()};
 summary();rules();
+if(location.hash==='#recording-questions')openArchive(true);
+if(location.hash==='#questions')openArchive(false);
 // 주소로 바로 열기: /grading#KR_123/malphite
 const linked=location.hash.match(/^#(KR_[0-9]{1,20})(?:\/([a-z]+))?$/);
 if(linked){$('matchId').value=linked[1];load(linked[2]||'')}

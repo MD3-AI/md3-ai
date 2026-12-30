@@ -2,6 +2,7 @@
 
 import json
 import re
+from collections import defaultdict
 from datetime import UTC, datetime
 from typing import Literal
 
@@ -13,12 +14,14 @@ from sqlalchemy.dialects.sqlite import insert
 
 from chronos.agents.scene_questions import ask
 from chronos.api.ai_coach import saved_advice
-from chronos.api.match_review import load_review
+from chronos.api.match_review import footage, load_review
 from chronos.api.principles import all_principles
+from chronos.api.recording_questions import recording_items
 from chronos.api.video import local_only
 from chronos.evaluation.grading import flatten, summarize
-from chronos.paths import ROOT
+from chronos.paths import ROOT, artifact_root
 from chronos.storage.database import advice_grades as table
+from chronos.storage.database import ai_advice
 
 PICKS = ROOT / "data/grading_matches.json"
 router = APIRouter(prefix="/grading", dependencies=[Depends(local_only)])
@@ -48,7 +51,12 @@ def items_of(mid: str, request: Request):
     if not re.fullmatch(r"KR_[0-9]{1,20}", mid):
         raise HTTPException(422, "한국 서버 경기 번호(KR_숫자)를 입력하세요.")
     review = load_review(mid)
-    return review, saved_advice(request, mid) + flatten(review)
+    items = saved_advice(request, mid) + flatten(review)
+    champions = {name: key for key, name in review["champions"].items()}
+    for item in items:
+        if item["who"] in champions:
+            item["subject"] = champions[item["who"]]
+    return review, items
 
 
 def saved(request: Request, mid: str | None = None):
@@ -85,6 +93,8 @@ def picks(request: Request):
         chosen = []
     counts: dict[str, int] = {}
     for r in saved(request):
+        if r["match_id"].startswith("rec_"):
+            continue
         counts[r["match_id"]] = counts.get(r["match_id"], 0) + 1
     # champion 이 있으면 그 챔피언의 조언만 연다 (내 경기)
     rows = [
@@ -138,6 +148,62 @@ def lessons(request: Request):
     )
 
 
+def existing_item(mid: str, advice_id: str, request: Request):
+    if mid.startswith("rec_"):
+        items = recording_items(mid)
+    else:
+        items = saved_advice(request, mid)
+        for g in saved(request, mid):
+            if g["advice_id"] == advice_id:
+                return g["original"]
+        if not any(i["id"] == advice_id for i in items):
+            _, items = items_of(mid, request)
+    return next((i for i in items if i["id"] == advice_id), None)
+
+
+@router.get("/questions/archive")
+def archive(request: Request, recordings: bool = False):
+    """기존 조언과 채점 스냅샷을 읽는다. Riot 재조회 없이 질문할 수 있다."""
+    grades = {(g["match_id"], g["advice_id"]): g for g in saved(request)}
+    groups = defaultdict(dict)
+    skipped = 0
+    if recordings:
+        for folder in sorted(
+            (artifact_root() / "recordings").glob("rec_*"), reverse=True
+        ):
+            try:
+                for item in recording_items(folder.name):
+                    groups[folder.name][item["id"]] = item
+            except (KeyError, TypeError, ValueError, OSError, HTTPException):
+                skipped += 1
+    else:
+        for (mid, aid), grade in grades.items():
+            if re.fullmatch(r"KR_[0-9]{1,20}", mid):
+                groups[mid][aid] = {"id": aid, **grade["original"]}
+        with request.app.state.engine.connect() as db:
+            for row in db.execute(select(ai_advice)):
+                for item in row.data["items"]:
+                    groups[row.match_id][item["id"]] = {**item, "subject": row.champion}
+    rows = []
+    for mid, group in groups.items():
+        videos = []
+        if not recordings:
+            try:
+                videos = footage(mid)["items"]
+            except (OSError, ValueError, HTTPException):
+                skipped += 1
+        for aid, item in group.items():
+            rows.append(
+                {
+                    **item,
+                    "mid": mid,
+                    "grade": grades.get((mid, aid)),
+                    "videos": [item["recorded"]] if recordings else videos,
+                }
+            )
+    return {"items": rows, "skipped": skipped, "matches": len(groups)}
+
+
 @router.get("/{mid}")
 def match_items(mid: str, request: Request):
     review, items = items_of(mid, request)
@@ -156,8 +222,7 @@ def match_items(mid: str, request: Request):
 
 @router.post("/{mid}/{advice_id}/question")
 def question(mid: str, advice_id: str, request: Request):
-    _, items = items_of(mid, request)
-    item = next((i for i in items if i["id"] == advice_id), None)
+    item = existing_item(mid, advice_id, request)
     if not item:
         raise HTTPException(404, "경기를 다시 열어 주세요.")
     grade = next((g for g in saved(request, mid) if g["advice_id"] == advice_id), {})
@@ -166,8 +231,7 @@ def question(mid: str, advice_id: str, request: Request):
 
 @router.put("/{mid}/{advice_id}")
 def save(mid: str, advice_id: str, body: Grade, request: Request):
-    _, items = items_of(mid, request)
-    item = next((i for i in items if i["id"] == advice_id), None)
+    item = existing_item(mid, advice_id, request)
     if item is None:
         raise HTTPException(404, "이 경기의 조언이 아닙니다. 경기를 다시 여세요.")
     data = body.model_dump()
@@ -188,6 +252,8 @@ def save(mid: str, advice_id: str, body: Grade, request: Request):
                 "clips",
             )
         }
+        if subject := item.get("subject"):
+            data["original"]["subject"] = subject
         data["graded_at"] = datetime.now(UTC).isoformat(timespec="seconds")
         db.execute(
             insert(table)

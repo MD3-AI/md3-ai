@@ -117,3 +117,74 @@ def test_lists_chosen_and_graded_matches(client, monkeypatch, tmp_path):
         {"id": "KR_9", "label": "내 경기", "champion": "zed", "graded": 0},
         {"id": "KR_1", "label": "내가 연 경기", "graded": 1},
     ]
+
+
+def test_archive_offline_and_independent_answers(client, monkeypatch):
+    for mid in ("KR_1", "KR_2"):
+        first = client.get(f"/grading/{mid}").json()["items"][0]
+        client.put(
+            f"/grading/{mid}/{first['id']}", json={"verdict": "unsure"}
+        ).raise_for_status()
+    monkeypatch.setattr(grading, "load_review", lambda _: pytest.fail("Riot request"))
+    monkeypatch.setattr(grading, "footage", lambda _: {"items": []})
+    path = "/grading/questions/archive"
+    rows = client.get(path).json()["items"]
+    assert {i["mid"] for i in rows} == {"KR_1", "KR_2"}
+    assert rows[0]["subject"] == "ahri"
+    qa = {"question": "판단 기준은?", "answer": "합류 확인", "source": "template"}
+    client.put(
+        f"/grading/KR_1/{rows[0]['id']}", json={"verdict": "unsure", "interview": qa}
+    ).raise_for_status()
+    reread = {i["mid"]: i["grade"] for i in client.get(path).json()["items"]}
+    assert reread["KR_1"]["interview"] == qa
+    assert not reread["KR_2"]["interview"]
+
+
+def test_local_archive_alignment(client, monkeypatch, tmp_path):
+    import json
+
+    from chronos.api import studio
+
+    monkeypatch.setattr(studio, "artifact_root", lambda: tmp_path)
+    monkeypatch.setattr(grading, "artifact_root", lambda: tmp_path)
+    folder = tmp_path / "recordings" / "rec_test"
+    folder.mkdir(parents=True)
+    (folder / "video.mp4").touch()
+    session = {
+        "game": {},
+        "status": "completed",
+        "capture_mode": "pov_recording",
+        "sync": {
+            "status": "aligned",
+            "game_time_offset_ms": 3000,
+            "fit_residual_ms_p95": 30,
+        },
+        "video": {"duration_ms": 30000},
+    }
+    (folder / "session.json").write_text(json.dumps(session))
+    (folder / "game_events.jsonl").write_text(
+        "\n".join(
+            json.dumps(
+                {
+                    "kind": "self_state",
+                    "game_time_ms": t,
+                    "payload": {"current_health": hp},
+                }
+            )
+            for t, hp in [(19000, 400), (20000, 0), (21000, 0)]
+        )
+    )
+    path = "/grading/questions/archive?recordings=true"
+    [item] = client.get(path).json()["items"]
+    assert item["videos"][0]["offset_ms"] == -3000
+    assert item["clips"] == [[5000, 25000]]
+    assert (
+        client.put(
+            f"/grading/rec_test/{item['id']}", json={"verdict": "unsure"}
+        ).status_code
+        == 200
+    )
+    assert client.get("/grading/questions/archive").json()["items"] == []
+    session["sync"]["status"] = "warning"
+    (folder / "session.json").write_text(json.dumps(session))
+    assert client.get(path).json()["items"] == []
