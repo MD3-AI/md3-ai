@@ -15,21 +15,25 @@ from __future__ import annotations
 import argparse
 import json
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
 from chronos.paths import artifact_root
 from chronos.recording import effects
+from chronos.recording.canvas import ChampionArt, Hands
 from chronos.recording.ffmpeg_capture import find_ffmpeg
 from chronos.recording.session_format import GAME_EVENTS_FILE, iter_jsonl
 from chronos.recording.timeline import SessionTimeline
 
 # 게임이 만든 영상 폴더 Highlights 와 겹치지 않는 이름 (Windows 는 대소문자를 구분하지 않음)
 OUT_DIR = "highlight_clips"
+ART_DIR = "champion_art"  # 내려받은 챔피언 그림. 이 PC 에만 둔다
 MERGE_GAP_MS = 15_000
 OBJECTIVE_GAP_MS = 20_000
 BEFORE_MS, AFTER_MS = 8_000, 4_000
+# 영상에는 내가 잡거나 도운 순간 둘레만 남긴다
+CUT_BEFORE_MS, CUT_AFTER_MS, CUT_JOIN_MS = 4_200, 2_000, 2_000
 PEOPLE_MIN = 3
 OBJECTIVES = {"DragonKill": "용", "BaronKill": "바론"}
 TIMELINE_OBJECTIVES = {"DRAGON": "용", "BARON_NASHOR": "바론"}
@@ -168,6 +172,50 @@ def pick_top(items: list[Highlight], top: int) -> list[Highlight]:
     return sorted(best, key=lambda h: h.start_ms)
 
 
+def best_last(items: list[Highlight]) -> list[Highlight]:
+    """시간 순으로 두되 가장 잘한 장면은 맨 끝으로 보낸다."""
+    if not items:
+        return []
+    best = max(items, key=lambda h: (h.score, h.my_kills))
+    return [h for h in items if h is not best] + [best]
+
+
+def cuts(times_ms: Iterable[int]) -> list[tuple[int, int]]:
+    """처치 시각들 → 보여 줄 구간. 가까우면 한 구간으로 잇고, 멀면 사이를 건너뛴다."""
+    out: list[tuple[int, int]] = []
+    for t in sorted(times_ms):
+        a, b = max(0, t - CUT_BEFORE_MS), t + CUT_AFTER_MS
+        if out and a - out[-1][1] <= CUT_JOIN_MS:
+            out[-1] = (out[-1][0], b)
+        else:
+            out.append((a, b))
+    return out
+
+
+def to_scene(h: Highlight, line: SessionTimeline) -> effects.Scene | None:
+    """교전 하나 → 영상 시각으로 바꾼 장면. 내가 잡거나 도운 처치만 쓴다."""
+    kills = []
+    for k in h.kills:
+        at = line.video_ms(k.time_ms)
+        if at is not None and (k.killer == h.me or h.me in k.assists):
+            mine = k.killer == h.me
+            kills.append(effects.Kill(at, k.killer or "", k.victim or "", mine))
+    if not kills:
+        return None
+    return effects.Scene(tuple(cuts(k.at_ms for k in kills)), h.title, tuple(kills))
+
+
+def game_stats(kills: Iterable[NamedKill], me: str) -> list[tuple[str, str]]:
+    """끝 화면에 적는 그 판 전체 기록."""
+    kills = list(kills)
+    mine = [k.time_ms for k in kills if k.killer == me]
+    out = [("처치", str(len(mine))), ("도움", str(sum(me in k.assists for k in kills)))]
+    best = max(effects.streaks(mine), default=0)
+    if best >= 2:
+        out.append(("최고 기록", effects.WORDS[best - 1]))
+    return out
+
+
 def build(
     session_dir: Path,
     me: str,
@@ -176,6 +224,7 @@ def build(
     frames: Iterable[Mapping[str, Any]] | None = None,
     root: Path | None = None,
     on_step: Callable[[str], None] = lambda _m: None,
+    wait: Callable[[], None] = lambda: None,
 ) -> tuple[Path | None, list[Highlight]]:
     """frames 는 경기 타임라인 (리플레이 녹화의 용·바론 표시용, 없어도 됨)."""
     kills, objectives, champions = read_moments(session_dir)
@@ -184,29 +233,35 @@ def build(
     if frames is not None:
         objectives = timeline_objectives(frames)
     line = SessionTimeline.load(session_dir)
-    picked, spans = [], []
-    for h in pick_top(find_highlights(kills, objectives, me), top):
-        a, b = line.video_ms(h.start_ms), line.video_ms(h.end_ms)
-        if a is None:
+    picked, scenes = [], []
+    for h in best_last(pick_top(find_highlights(kills, objectives, me), top)):
+        scene = to_scene(h, line)
+        if scene is None:
             continue  # 영상에 없는 구간
         picked.append(h)
-        mine = (line.video_ms(k.time_ms) for k in h.kills if k.killer == me)
-        spans.append(
-            effects.Scene(
-                a,
-                b if b is not None else a + h.end_ms - h.start_ms,
-                h.title,
-                tuple(t for t in mine if t is not None),
-            )
-        )
-    if not spans:
+        scenes.append(scene)
+    if not scenes:
         return None, []
+    if len(scenes) > 1:
+        scenes[-1] = replace(scenes[-1], best=True)
     ffmpeg = find_ffmpeg()
     if ffmpeg is None:
         raise RuntimeError("FFmpeg 를 찾지 못함")
     video = next(session_dir.glob("video.*"))
-    out = (root or artifact_root()) / OUT_DIR / session_dir.name
-    result = effects.render(video, spans, out, ffmpeg, on_step, heading=f"{me} 하이라이트")
+    home = root or artifact_root()
+    out = home / OUT_DIR / session_dir.name
+    result = effects.render(
+        video,
+        scenes,
+        out,
+        ffmpeg,
+        on_step,
+        me=me,
+        hands=Hands.load(session_dir, line, video),
+        art=ChampionArt(home / ART_DIR),
+        stats=game_stats(kills, me),
+        wait=wait,
+    )
     rows = [
         {"file": f"clip_{i:02d}.mp4", "title": h.title, "start_game_ms": h.start_ms,
          "end_game_ms": h.end_ms, "score": h.score}

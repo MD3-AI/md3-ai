@@ -27,6 +27,7 @@ from pathlib import Path
 from typing import IO, Any, Protocol
 
 from chronos.recording.ffmpeg_capture import START_DELAY_WARNING
+from chronos.recording.game_audio import add_sound
 from chronos.recording.inputs import InputPoller, InputSource
 from chronos.recording.live_client import LiveClientPoller
 from chronos.recording.session_format import (
@@ -43,6 +44,7 @@ from chronos.recording.session_format import (
 from chronos.recording.timeline import SessionTimeline, delay_warnings, measure_delay
 
 RECORDER_VERSION = "0.1.0-prototype"
+SOUND_FILE = "game_sound.wav"  # 녹화 중에만 있다. 끝나면 영상에 붙이고 지운다
 
 
 def video_stats(stats: dict[str, int]) -> dict[str, Any]:
@@ -98,6 +100,7 @@ class RecorderConfig:
     game_events_enabled: bool = True
     live_poll_hz: float = 1.0
     keys_allowlist: tuple[str, ...] = DEFAULT_KEYS_ALLOWLIST
+    game_audio_enabled: bool = True  # 게임 소리만. 마이크·통화·음악은 담지 않는다
     hud_clock_sync: bool = True  # 종료 때 화면 게임 시계로 영상 시작 지연 재기
 
     @property
@@ -144,6 +147,9 @@ class RecordingCore:
     capture_factory: Callable[[Path, Path, Callable[[], int]], Capture]
     input_source: InputSource | None = None
     live_fetch: Callable[[], dict[str, Any] | None] | None = None
+    # (저장 위치, 시계) → 소리 녹음. 없으면 소리 없이 녹화한다
+    audio_factory: Callable[[Path, Callable[[], int]], Any] | None = None
+    join_sound: Callable[[str, Path, Path, int], None] = add_sound
     clock: Callable[[], int] = field(default_factory=MonotonicClock)
     session_id: str = field(default_factory=new_session_id)
     utc_now: Callable[[], str] = _utc_now
@@ -158,6 +164,7 @@ class RecordingCore:
         self._stop = threading.Event()
         self._writers: list[JsonlWriter] = []
         self.capture: Capture | None = None
+        self.audio: Any = None
         self.input_poller: InputPoller | None = None
         self.live_poller: LiveClientPoller | None = None
         self.started_at_utc = ""
@@ -336,6 +343,9 @@ class RecordingCore:
             self.session_dir / VIDEO_FILE, self.session_dir / "ffmpeg.log", self.clock
         )
         self.capture.start()
+        if self.audio_factory and c.game_audio_enabled:
+            self.audio = self.audio_factory(self.session_dir / SOUND_FILE, self.clock)
+            self.audio.start()
         self._write_session(self._session_dict("recording"))
 
         if threaded:
@@ -377,12 +387,51 @@ class RecordingCore:
             "capture_alive": getattr(self.capture, "alive", lambda: True)(),
         }
 
+    def _join_sound(self, video: Path, video_zero_t_ms: float, *, usable: bool) -> bool:
+        """녹음한 게임 소리를 영상에 붙인다. 실패하면 소리 없는 영상을 그대로 둔다."""
+        audio = self.audio
+        if audio is None:
+            return False
+        sound = self.session_dir / SOUND_FILE
+        try:
+            if audio.error:
+                self.warnings.append(
+                    f"게임 소리 녹음이 안 됐거나 중간에 끊김: {audio.error}"
+                )
+            if audio.started_t_ms is None or not sound.is_file():
+                return False
+            if not audio.heard:
+                self.warnings.append("게임 소리가 들리지 않음 (게임 소리 꺼짐 가능)")
+                return False
+            if not usable:
+                return False
+            from chronos.recording.ffmpeg_capture import find_ffmpeg
+
+            ffmpeg = find_ffmpeg()
+            if ffmpeg is None:
+                raise OSError("FFmpeg 없음")
+            self.join_sound(
+                ffmpeg, video, sound, round(audio.started_t_ms - video_zero_t_ms)
+            )
+            return True
+        except Exception as e:  # noqa: BLE001 - 소리 때문에 영상 저장을 망치지 않는다
+            self.warnings.append(f"게임 소리를 영상에 붙이지 못함: {type(e).__name__}")
+            return False
+        finally:
+            if usable:
+                try:
+                    sound.unlink(missing_ok=True)
+                except OSError:
+                    pass
+
     def stop(self, *, aborted: bool = False) -> RecordingSession:
         self._stop.set()
         for th in self._threads:
             th.join(timeout=5)
         end_t = self.clock()
         info = self.capture.stop() if self.capture else {"killed": True}
+        if self.audio is not None:
+            self.audio.stop()
         for w in self._writers:
             w.close()
         self._close_gaps(end_t)
@@ -391,7 +440,6 @@ class RecordingCore:
         extra: dict[str, Any] = {"ended_at_utc": self.utc_now()}
         start = (self.capture.started_t_ms if self.capture else None) or 0
         if video.is_file() and not info.get("killed"):
-            extra["sha256"] = sha256_file(video)
             extra["duration_ms"] = max(0, end_t - start)  # 추정: 프로세스 시작~종료
             extra.update(video_stats(info.get("stats") or {}))
             status = "aborted" if aborted else "completed"
@@ -410,6 +458,10 @@ class RecordingCore:
                 delay, delay_source, hud = measure_delay(self.session_dir, video, start)
             except Exception as e:  # noqa: BLE001 - 재기 실패해도 녹화 저장은 해야 함
                 hud = {"note": f"오류 {type(e).__name__}", "checks": []}
+        if self._join_sound(video, start + (delay or 0), usable=status != "incomplete"):
+            extra["audio"] = "game"
+        if status != "incomplete":
+            extra["sha256"] = sha256_file(video)  # 소리를 붙인 뒤의 파일로 계산한다
         tl = SessionTimeline.from_files(
             self.session_dir, start, video_delay_ms=delay or 0.0
         )

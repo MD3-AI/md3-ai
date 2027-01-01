@@ -118,6 +118,33 @@ class InputPoller:
         self._buttons, self._keys = snap.buttons, snap.keys
 
 
+def game_region(title: str = LOL_WINDOW_TITLE) -> tuple[int, int, int, int] | None:
+    """게임 화면이 모니터에서 차지하는 실제 픽셀 [x, y, 너비, 높이]. 모르면 None.
+
+    설정의 해상도만 믿으면 그보다 큰 화면에서 오른쪽·아래쪽 마우스가 기록되지 않는다.
+    """
+    if sys.platform != "win32":
+        return None
+    import ctypes
+    from ctypes import wintypes
+
+    user32 = ctypes.windll.user32  # type: ignore[attr-defined]
+    try:
+        ctypes.windll.shcore.SetProcessDpiAwareness(2)  # type: ignore[attr-defined]
+    except (AttributeError, OSError):
+        user32.SetProcessDPIAware()
+    user32.FindWindowW.restype = wintypes.HWND
+    hwnd = user32.FindWindowW(None, title)
+    if not hwnd or user32.IsIconic(wintypes.HWND(hwnd)):
+        return None
+    rect, corner = wintypes.RECT(), wintypes.POINT(0, 0)
+    user32.GetClientRect(wintypes.HWND(hwnd), ctypes.byref(rect))
+    user32.ClientToScreen(wintypes.HWND(hwnd), ctypes.byref(corner))
+    if rect.right < 640 or rect.bottom < 360 or corner.x < 0 or corner.y < 0:
+        return None
+    return corner.x, corner.y, rect.right, rect.bottom
+
+
 @dataclass
 class WindowsInputSource:
     """Windows API(ctypes)로 커서 위치·버튼·허용 키 상태를 묻는다. Windows 전용.

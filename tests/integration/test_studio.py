@@ -67,6 +67,17 @@ def lab(tmp_path, monkeypatch):
     monkeypatch.setattr(studio, "latest_names", lambda: {"monkeyking": "오공"})
     fake = FakePanel(tmp_path)
     monkeypatch.setattr(studio, "panel", fake)
+
+    def film(folder, review, root, *, look, wait, on_step):
+        wait()
+        out = root / studio.OUT_DIR / folder.name
+        out.mkdir(parents=True, exist_ok=True)
+        (out / "feedback.mp4").write_bytes(b"film")
+        (out / "feedback.json").write_text('{"scenes": 2}')
+        return out / "feedback.mp4"
+
+    monkeypatch.setattr(studio.feedback_video, "build", film)
+    monkeypatch.setattr(studio, "find_champion", lambda *_a: "아리")
     app = create_app(f"sqlite:///{tmp_path / 'app.db'}")
     with TestClient(app, base_url="http://127.0.0.1") as client:
         yield client, fake, tmp_path
@@ -93,6 +104,27 @@ def test_replay_is_recorded_then_highlights_are_made(lab):
     assert row["highlights"]["clips"][0]["title"] == "킬"
     reel = client.get(f"/studio/recordings/{SID}/highlights/highlights.mp4")
     assert reel.content == b"reel"
+    # 피드백 영상은 하이라이트와 다른 파일이다
+    assert job["feedback"] and row["feedback"] == {"scenes": 2}
+    film = f"/studio/recordings/{SID}/feedback"
+    assert client.get(f"{film}/video").content == b"film"
+    assert client.post(film).status_code == 403
+    assert client.post(film, headers=APP).status_code == 202
+    job = finished(client)
+    assert job["kind"] == "feedback" and job["feedback"]
+
+
+def test_feedback_failure_keeps_the_highlights(lab, monkeypatch):
+    client, _, _ = lab
+
+    def broken(*_a, **_k):
+        raise RuntimeError("x")
+
+    monkeypatch.setattr(studio.feedback_video, "build", broken)
+    client.post("/studio/replay", json={"game_id": 7}, headers=APP)
+    job = finished(client)
+    assert job["phase"] == "done" and job["highlights"] and not job["feedback"]
+    assert client.get(f"/studio/recordings/{SID}/feedback/video").status_code == 404
 
 
 def test_searched_match_follows_the_champion(lab):
@@ -168,7 +200,7 @@ def test_next_game_does_not_drop_the_previous_one(lab):
     assert s.waiting == [SID] and s.live == "rec_next" and not s.busy
     fake.recording = True  # 끝난 판을 처리하려는 순간 다음 판을 찍고 있으면 기다린다
     s.waiting, s.live = [], None
-    s.begin(lambda: s.highlight(SID, "아리"), phase="highlight")
+    s.begin(lambda: s.finish(highlights=s.highlight(SID, "아리")), phase="highlight")
     time.sleep(0.1)
     assert s.busy and "기다리는" in s.job["step"]
     fake.recording = False

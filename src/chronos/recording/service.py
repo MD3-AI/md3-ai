@@ -17,7 +17,7 @@ import threading
 import time
 from collections import deque
 from collections.abc import Callable
-from dataclasses import asdict, dataclass, fields
+from dataclasses import asdict, dataclass, fields, replace
 from pathlib import Path
 from typing import Any
 
@@ -241,7 +241,7 @@ class RecorderService:
 
     # ---------------------------------------------------------------- 부품
     def _make_core(self) -> RecordingCore:
-        cfg = self.settings.to_config()
+        cfg, sound = self.settings.to_config(), None
         if self.demo:
             from chronos.recording.demo import DemoCapture, DemoInput
 
@@ -249,7 +249,8 @@ class RecorderService:
             src = DemoInput(cfg.width, cfg.height) if cfg.inputs_enabled else None
         else:
             from chronos.recording.ffmpeg_capture import CaptureConfig, FfmpegCapture
-            from chronos.recording.inputs import WindowsInputSource
+            from chronos.recording.game_audio import GameAudio
+            from chronos.recording.inputs import WindowsInputSource, game_region
 
             cap_cfg = CaptureConfig(
                 fps=cfg.fps,
@@ -260,6 +261,11 @@ class RecorderService:
 
             def cap(out, log, clock):
                 return FfmpegCapture(cap_cfg, out, log, clock)
+
+            sound = GameAudio
+            if area := game_region(self.window_title):
+                x, y, w, h = area
+                cfg = replace(cfg, region_x=x, region_y=y, width=w, height=h)
 
             src = (
                 WindowsInputSource(cfg.keys_allowlist, window_title=self.window_title)
@@ -272,6 +278,7 @@ class RecorderService:
             capture_factory=cap,
             input_source=src,
             live_fetch=self._fetch if cfg.game_events_enabled else None,
+            audio_factory=sound,
         )
         self._last_core = (
             core  # 관제 화면을 닫아 둔 채 녹화해도 끝난 뒤 보여 줄 수 있게
@@ -718,6 +725,7 @@ class RecorderService:
                     out, items = highlights.build(
                         d, champion, top=top, frames=self._timeline_frames(d),
                         root=self.store, on_step=lambda m: update(step=m),
+                        wait=self._wait_for_game,
                     )  # fmt: skip
                     update(state="done" if out else "empty", clips=len(items))
                     self.log(f"하이라이트 {sid}: 장면 {len(items)}개")
@@ -728,6 +736,11 @@ class RecorderService:
             self._hl_thread = threading.Thread(target=work, daemon=True)
             self._hl_thread.start()
         return self.highlight_status()
+
+    def _wait_for_game(self) -> None:
+        """영상을 만드는 중에 게임이 시작되면 끝날 때까지 멈춰 있는다 (게임 끊김 방지)."""
+        while self.rec.recording:
+            time.sleep(1)
 
     def _timeline_frames(self, d: Path) -> list[dict[str, Any]] | None:
         """리플레이 녹화에는 용·바론 이벤트가 없어 롤 클라이언트에서 채운다 (꺼져 있으면 생략)."""

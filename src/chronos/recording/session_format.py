@@ -125,6 +125,8 @@ class VideoInfo(Contract):
     # 영상은 캡처된 간격 그대로(가변 fps) 저장하므로 설정 fps 보다 낮으면 그만큼 못 찍은 것이다.
     # 단, 로딩 화면처럼 화면이 안 바뀌는 구간도 프레임이 적게 나온다.
     effective_fps: StrictFloat | None = Field(default=None, ge=0)
+    # 영상에 넣은 소리. 게임 프로세스 소리만 담으며, 없으면 소리 없는 영상 (rec-0.1 선택 칸)
+    audio: Literal["game"] | None = None
 
     @model_validator(mode="after")
     def check_path(self) -> Self:

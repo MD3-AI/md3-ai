@@ -27,6 +27,7 @@ from chronos.api.history import champion_names
 from chronos.api.video import HEADERS, local_only
 from chronos.paths import ROOT, artifact_root
 from chronos.preprocessing.scene_selection import find_champion, read_events
+from chronos.recording import feedback_video
 from chronos.recording.death_scenes import review_deaths
 from chronos.recording.highlights import OUT_DIR
 from chronos.recording.timeline import SessionTimeline
@@ -37,6 +38,7 @@ CLIP = re.compile(r"(highlights|clip_[0-9]{2})\.mp4")
 LINK_FILE = "match.json"  # 녹화가 어느 경기인지. session.json 형식은 건드리지 않는다
 RIFT = 11
 POLL_S = 2.0
+WORKING = {"record", "highlight", "feedback"}
 WATCH_S = 5.0  # 화면을 닫아 둬도 게임이 끝난 것을 알아채는 주기
 MATCH_WAIT_S = 120.0  # 게임이 끝나고 대전 기록에 뜰 때까지
 KEEP_WAITING_S = 60.0  # 관제가 잠깐 답하지 않아도 이만큼은 기다린다
@@ -135,6 +137,14 @@ def made_highlights(sid: str) -> dict | None:
     }
 
 
+def made_feedback(sid: str) -> dict | None:
+    """하이라이트와 따로 만드는 피드백 영상."""
+    folder = artifact_root() / OUT_DIR / sid
+    if not (folder / feedback_video.FILE).is_file():
+        return None
+    return {"scenes": read_json(folder / feedback_video.INFO).get("scenes")}
+
+
 def summary(folder: Path) -> dict | None:
     data = read_json(folder / "session.json")
     video, replay = data.get("video") or {}, data.get("replay") or {}
@@ -158,6 +168,7 @@ def summary(folder: Path) -> dict | None:
         "game_id": replay.get("game_id"),
         "complete": data["status"] == "completed",
         "highlights": made_highlights(folder.name),
+        "feedback": made_feedback(folder.name),
     }
 
 
@@ -208,7 +219,7 @@ class Studio:
 
     @property
     def busy(self) -> bool:
-        return bool(self.job) and self.job["phase"] in {"record", "highlight"}
+        return bool(self.job) and self.job["phase"] in WORKING
 
     def _set(self, **changes) -> None:
         with self.lock:
@@ -260,9 +271,67 @@ class Studio:
                 409, "녹화가 중간에 끊겼습니다. 롤 창을 닫지 말고 다시 해 주세요."
             )
         self._set(session_id=job["session_id"])
-        self.highlight(job["session_id"])
+        self.both(job["session_id"])
 
-    def highlight(self, sid: str, champion: str | None = None) -> None:
+    def both(self, sid: str) -> None:
+        """하이라이트와 피드백 영상을 차례로 만든다. 하나가 안 돼도 다른 하나는 만든다."""
+        made, film, failed = False, False, None
+        try:
+            made = self.highlight(sid)
+        except HTTPException as exc:
+            failed = exc
+        try:
+            film = self.feedback(sid)
+        except Exception:
+            log.exception("피드백 영상을 만들지 못함")
+        if failed:
+            raise failed
+        self.finish(highlights=made, feedback=film)
+
+    def finish(self, **made: bool) -> None:
+        self._set(phase="done", step="", **made)
+
+    def feedback(self, sid: str) -> bool:
+        self._set(phase="feedback", session_id=sid, step="죽은 장면을 고르는 중")
+        folder, path, last = session_dir(sid), video_path(sid), 0.0
+        mode = read_json(folder / "session.json").get("capture_mode")
+
+        def wait() -> None:
+            """만드는 중에 다음 판이 시작되면 끝날 때까지 멈춘다."""
+            nonlocal last
+            if time.monotonic() - last < 3:
+                return
+            while True:
+                try:
+                    playing = panel("GET", "/status").get("recording")
+                except HTTPException:
+                    playing = False  # 녹화 프로그램이 꺼져 있다
+                last = time.monotonic()
+                if not playing:
+                    return
+                time.sleep(POLL_S)
+
+        def look(at_ms: int) -> list[dict]:
+            if mode != "pov_recording":
+                return []  # 리플레이 화면은 내가 그때 본 화면이 아니다
+            try:
+                moment = Moment(decision_ms=at_ms, view="live")
+                return measure(moment, video_images(path, at_ms))["units"]
+            except HTTPException:
+                return []  # 모델이 없어도 영상은 만든다
+
+        wait()
+        made = feedback_video.build(
+            folder,
+            deaths(sid),
+            artifact_root(),
+            look=look,
+            wait=wait,
+            on_step=lambda text: self._set(step=text),
+        )
+        return made is not None
+
+    def highlight(self, sid: str, champion: str | None = None) -> bool:
         self._set(phase="highlight", session_id=sid, step="경기를 확인하는 중")
         if champion is None:
             champion = link(sid).get("champion")
@@ -271,8 +340,7 @@ class Studio:
             champion = options["guess"]
         if champion is None:
             # 킬 기록이 없거나 누구인지 모른다. 녹화와 분석은 그대로 쓸 수 있다
-            self._set(phase="done", step="", highlights=False)
-            return
+            return False
         self._start_highlights(sid, champion)
         while True:
             job = self._ask("/highlights/status").get("job") or {}
@@ -284,7 +352,7 @@ class Studio:
             raise HTTPException(
                 409, "하이라이트를 만들지 못했습니다. 녹화는 저장돼 있습니다."
             )
-        self._set(phase="done", step="", highlights=job.get("state") == "done")
+        return job.get("state") == "done"
 
     def _start_highlights(self, sid: str, champion: str) -> None:
         """다음 판을 찍는 동안에는 관제가 거절하므로 그 판이 끝나기를 기다린다."""
@@ -311,7 +379,7 @@ class Studio:
         self._set(step="대전 기록에서 이 경기를 찾는 중")
         while not link(sid).get("match_id") and time.monotonic() < until:
             time.sleep(POLL_S * 5)
-        self.highlight(sid)
+        self.both(sid)
 
     def notice(self, status: dict, replay: dict) -> None:
         """관제가 이미 하고 있는 녹화를 이어받는다."""
@@ -513,13 +581,36 @@ def make_highlights(sid: str, body: Highlight, request: Request):
     session_dir(sid)
     s = studio(request)
     if not s.begin(
-        lambda: s.highlight(sid, body.champion),
+        lambda: s.finish(highlights=s.highlight(sid, body.champion)),
         phase="highlight",
         kind="highlight",
         session_id=sid,
     ):
         raise HTTPException(409, "이미 다른 영상을 만들고 있습니다.")
     return s.job
+
+
+@router.post("/recordings/{sid}/feedback", dependencies=ACT, status_code=202)
+def make_feedback(sid: str, request: Request):
+    session_dir(sid)
+    s = studio(request)
+    if not s.begin(
+        lambda: s.finish(feedback=s.feedback(sid)),
+        phase="feedback",
+        kind="feedback",
+        session_id=sid,
+    ):
+        raise HTTPException(409, "이미 다른 영상을 만들고 있습니다.")
+    return s.job
+
+
+@router.api_route("/recordings/{sid}/feedback/video", methods=["GET", "HEAD"])
+def feedback_file(sid: str):
+    session_dir(sid)
+    path = artifact_root().resolve() / OUT_DIR / sid / feedback_video.FILE
+    if path.resolve() != path or not path.is_file():
+        raise HTTPException(404, "피드백 영상이 없습니다.")
+    return FileResponse(path, media_type="video/mp4", headers=HEADERS)
 
 
 @router.api_route("/recordings/{sid}/highlights/{name}", methods=["GET", "HEAD"])
