@@ -55,6 +55,29 @@ def test_facts_survive_without_model(client):
     assert len(data["outcome"]) == 1
 
 
+def test_measure_needs_no_language_model(client, monkeypatch):
+    def forbidden():
+        raise AssertionError("측정에는 언어 모델을 쓰지 않는다")
+
+    monkeypatch.setattr(clip_coach, "scene_model", forbidden)
+    data = client.post("/coach/measure", json=body()).json()
+    assert data["values"]["count"] == {"ours": 2, "theirs": 1}
+    assert "analysis" not in data and data["hold_reason"] is None
+    # 상자는 멈춘 화면의 것이고 화면 크기에 대한 비율이다
+    assert [u["side"] for u in data["units"]] == ["us", "us", "them"]
+    assert data["units"][2]["x"] == pytest.approx(272 / 1280)
+    assert data["units"][2]["width"] == pytest.approx(144 / 1280)
+
+    # 전체 시야는 값만 보여 주고 판단은 보류한다
+    data = client.post("/coach/measure", json=body(view="all")).json()
+    assert data["values"]["count"] and data["hold_reason"]
+    assert client.post("/coach/measure", json=body(team=None)).status_code == 422
+    headers = {"Sec-Fetch-Site": "cross-site"}
+    assert (
+        client.post("/coach/measure", json=body(), headers=headers).status_code == 403
+    )
+
+
 def test_rejects_bad_requests(client):
     bad = [{"at_ms": 1, "jpeg": "A" * 200}]
     for change in ({"team": None}, {"view": "x"}, {"shots": bad}, {"shots": []}):
@@ -70,4 +93,5 @@ def test_rejects_bad_requests(client):
 def test_shared_server_has_no_analysis():
     from chronos.api.shared import app
 
-    assert TestClient(app).post("/coach/analyze", json={}).status_code == 404
+    for path in ("/coach/analyze", "/coach/measure"):
+        assert TestClient(app).post(path, json={}).status_code == 404

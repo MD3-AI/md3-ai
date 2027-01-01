@@ -1,6 +1,7 @@
 """영상 복기 코치.
 
 - /coach/clip: 사용자가 답한 상황에 맞는 연습 과제를 고른다. 영상은 보지 않는다.
+- /coach/measure: 브라우저가 보낸 화면에서 보인 인원과 체력만 잰다.
 - /coach/analyze: 브라우저가 보낸 화면 여러 장을 이 PC 에서 재고 로컬 모델이 분석한다.
   화면은 메모리에서만 쓰고 저장하거나 외부로 보내지 않는다.
 """
@@ -8,6 +9,7 @@
 import base64
 import binascii
 import os
+from contextlib import contextmanager
 from functools import lru_cache
 from pathlib import Path
 from threading import BoundedSemaphore
@@ -24,7 +26,7 @@ from chronos.agents.llm import OllamaClient, client_from_env
 from chronos.agents.priority import select_order
 from chronos.agents.scene_analyst import analyze_scene
 from chronos.api.video import local_only
-from chronos.features.clip_facts import Snapshot, build_clip_facts, snapshot
+from chronos.features.clip_facts import ClipFacts, Snapshot, build_clip_facts, snapshot
 from chronos.paths import ROOT, artifact_root, project_path
 from chronos.schemas import CaptureMode
 from chronos.vision.onnx_health_bars import OnnxScreenBarDetector
@@ -174,43 +176,91 @@ def decode(jpeg: str) -> np.ndarray:
     return image
 
 
-@router.post("/coach/analyze")
-def analyze_clip(moment: ClipMoment):
-    mode = VIEWS[moment.view]
-    if mode is not CaptureMode.POV_RECORDING and moment.team is None:
-        raise HTTPException(422, "리플레이 화면은 우리 팀 색을 골라야 합니다.")
+@contextmanager
+def one_at_a_time():
     if not slot.acquire(blocking=False):
         raise HTTPException(429, "다른 장면을 검토 중입니다.")
     try:
-        try:
-            detector = bar_detector()
-        except (OSError, ValueError, cv2.error) as exc:
-            raise HTTPException(503, "체력바 모델 파일을 열 수 없습니다.") from exc
-        shots: list[Snapshot] = [
-            snapshot(s.at_ms, decode(s.jpeg), detector, mode, moment.team)
-            for s in moment.shots
-        ]
-        facts = build_clip_facts(
-            [s for s in shots if s.at_ms <= moment.decision_ms],
-            [s for s in shots if s.at_ms > moment.decision_ms],
-            scene_id=f"clip_{moment.decision_ms}",
-            decision_ms=moment.decision_ms,
-            capture_mode=mode,
-            detector_name=detector.name,
-        )
+        yield
+    finally:
+        slot.release()
+
+
+def read_moment(moment: ClipMoment) -> tuple[ClipFacts, dict]:
+    """화면 여러 장을 재서 사실 목록과 응답에 담을 값을 만든다. 언어 모델은 쓰지 않는다."""
+    mode = VIEWS[moment.view]
+    if mode is not CaptureMode.POV_RECORDING and moment.team is None:
+        raise HTTPException(422, "리플레이 화면은 우리 팀 색을 골라야 합니다.")
+    try:
+        detector = bar_detector()
+    except (OSError, ValueError, cv2.error) as exc:
+        raise HTTPException(503, "체력바 모델 파일을 열 수 없습니다.") from exc
+    shots: list[Snapshot] = []
+    units: list[dict] = []
+    for s in sorted(moment.shots, key=lambda s: s.at_ms):
+        image = decode(s.jpeg)
+        shot = snapshot(s.at_ms, image, detector, mode, moment.team)
+        shots.append(shot)
+        if s.at_ms == moment.decision_ms:
+            units = placed_units(shot, image)
+    facts = build_clip_facts(
+        [s for s in shots if s.at_ms <= moment.decision_ms],
+        [s for s in shots if s.at_ms > moment.decision_ms],
+        scene_id=f"clip_{moment.decision_ms}",
+        decision_ms=moment.decision_ms,
+        capture_mode=mode,
+        detector_name=detector.name,
+    )
+    return facts, {
+        "facts": facts.text(),
+        "outcome": facts.outcome,
+        "hold_reason": facts.hold_reason,
+        "detector": detector.name,
+        "rough_detector": isinstance(detector, RuleScreenBarDetector),
+        "units": units,
+    }
+
+
+def placed_units(shot: Snapshot, image: np.ndarray) -> list[dict]:
+    """멈춘 화면에서 찾은 체력바 위치. 화면 크기에 대한 비율(0~1)로 준다."""
+    height, width = image.shape[:2]
+    return [
+        {
+            "side": side,
+            "me": u.me,
+            "x": u.x / width,
+            "y": u.y / height,
+            "width": u.size / width,
+            "hp": u.hp,
+        }
+        for side, group in (("us", shot.ours), ("them", shot.theirs))
+        for u in group
+    ]
+
+
+@router.post("/coach/measure")
+def measure_clip(moment: ClipMoment):
+    """보인 인원과 체력만 잰다. 언어 모델이 없어도 된다."""
+    with one_at_a_time():
+        facts, seen = read_moment(moment)
+        values = {
+            e.evidence_id: {k: v for k, v in e.payload.items() if k != "text"}
+            for e in facts.evidence
+        }
+        return {**seen, "values": values}
+
+
+@router.post("/coach/analyze")
+def analyze_clip(moment: ClipMoment):
+    with one_at_a_time():
+        facts, seen = read_moment(moment)
         try:
             llm = scene_model()
         except ValueError as exc:
             raise HTTPException(503, "언어 모델 설정을 확인하세요.") from exc
         analysis, trace = analyze_scene(facts, llm)
         return {
-            "facts": facts.text(),
-            "outcome": facts.outcome,
-            "hold_reason": facts.hold_reason,
+            **seen,
             "analysis": analysis.model_dump() if analysis else None,
             "trace": trace,
-            "detector": detector.name,
-            "rough_detector": isinstance(detector, RuleScreenBarDetector),
         }
-    finally:
-        slot.release()

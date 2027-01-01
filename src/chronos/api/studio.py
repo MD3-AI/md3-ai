@@ -149,6 +149,7 @@ def summary(folder: Path) -> dict | None:
         "started_at": data.get("started_at_utc"),
         "duration_s": video["duration_ms"] / 1000,
         "kind": "replay" if replay else "play",
+        "capture_mode": data.get("capture_mode"),
         "champion": link.get("champion") or korean(replay.get("followed_champion")),
         "match_id": match_id,
         "game_id": replay.get("game_id"),
