@@ -22,9 +22,12 @@ from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
+from chronos.api.clip_coach import Moment, measure, video_images
 from chronos.api.history import champion_names
 from chronos.api.video import HEADERS, local_only
 from chronos.paths import ROOT, artifact_root
+from chronos.preprocessing.scene_selection import find_champion, read_events
+from chronos.recording.death_scenes import review_deaths
 from chronos.recording.highlights import OUT_DIR
 from chronos.recording.timeline import SessionTimeline
 
@@ -201,6 +204,7 @@ class Studio:
         self.closed = threading.Event()
         self.job: dict | None = None
         self.live: str | None = None  # 지금 찍고 있는 본인 게임
+        self.waiting: list[str] = []  # 끝났지만 아직 처리하지 못한 본인 게임
 
     @property
     def busy(self) -> bool:
@@ -269,7 +273,7 @@ class Studio:
             # 킬 기록이 없거나 누구인지 모른다. 녹화와 분석은 그대로 쓸 수 있다
             self._set(phase="done", step="", highlights=False)
             return
-        panel("POST", f"/sessions/{sid}/highlights", {"champion": champion, "top": 6})
+        self._start_highlights(sid, champion)
         while True:
             job = self._ask("/highlights/status").get("job") or {}
             if job.get("state") != "running":
@@ -281,6 +285,25 @@ class Studio:
                 409, "하이라이트를 만들지 못했습니다. 녹화는 저장돼 있습니다."
             )
         self._set(phase="done", step="", highlights=job.get("state") == "done")
+
+    def _start_highlights(self, sid: str, champion: str) -> None:
+        """다음 판을 찍는 동안에는 관제가 거절하므로 그 판이 끝나기를 기다린다."""
+        while True:
+            if self._ask("/status").get("recording"):
+                self._set(step="지금 하는 게임이 끝나기를 기다리는 중")
+                time.sleep(POLL_S)
+                continue
+            try:
+                panel(
+                    "POST",
+                    f"/sessions/{sid}/highlights",
+                    {"champion": champion, "top": 6},
+                )
+                return
+            except HTTPException:
+                # 확인한 직후에 게임이 시작됐을 때만 다시 기다린다
+                if not self._ask("/status").get("recording"):
+                    raise
 
     def finish_play(self, sid: str) -> None:
         """방금 끝난 본인 게임: 대전 기록에 뜨기를 기다렸다가 하이라이트를 만든다."""
@@ -312,10 +335,14 @@ class Studio:
             self.begin(
                 self.follow_replay, phase="record", kind="replay", game_id=game_id
             )
-        elif status.get("recording"):
-            self.live = status.get("session_id")
-        elif self.live:
-            sid = self.live
+            return
+        now = status.get("session_id") if status.get("recording") else None
+        # 연달아 게임해도 앞 판을 잊지 않도록 끝난 판은 줄을 세운다
+        if self.live and self.live != now:
+            self.waiting.append(self.live)
+        self.live = now
+        if self.waiting and not now:
+            sid = self.waiting[0]
             # 다른 영상을 만드는 중이면 끝난 뒤에 다시 시도한다
             if self.begin(
                 lambda: self.finish_play(sid),
@@ -323,7 +350,7 @@ class Studio:
                 kind="play",
                 session_id=sid,
             ):
-                self.live = None
+                self.waiting.pop(0)
 
 
 def studio_of(app: FastAPI) -> Studio:
@@ -427,8 +454,7 @@ def recordings():
     return {"items": items}
 
 
-@router.get("/recordings/{sid}")
-def recording(sid: str):
+def known(sid: str) -> dict:
     folder = session_dir(sid)
     try:
         row = link(sid)
@@ -436,21 +462,50 @@ def recording(sid: str):
         row = summary(folder)
     if not row:
         raise HTTPException(404, "끝나지 않은 녹화입니다.")
+    return row
+
+
+@router.get("/recordings/{sid}/deaths")
+def deaths(sid: str):
+    """본인이 죽은 장면과 되풀이된 점. 녹화할 때 남긴 게임 기록만 읽는다."""
+    row, folder = known(sid), session_dir(sid)
+    game = read_json(folder / "session.json").get("game") or {}
+    champion = row.get("champion")
+    if not champion and game.get("player_team"):
+        champion = find_champion(*read_events(folder, game["player_team"]))
+    if not champion:
+        raise HTTPException(409, "이 녹화에서 본인 챔피언을 찾지 못했습니다.")
+    map_id = game.get("map_id") or read_json(folder / LINK_FILE).get("map_id")
+    return review_deaths(folder, champion, map_id)
+
+
+@router.get("/recordings/{sid}")
+def recording(sid: str):
+    folder = session_dir(sid)
+    row = known(sid)
     segment = SessionTimeline.load(folder).main_segment
     # 화면은 '영상 시각 - 경기 시각' 을 쓴다
     offset = None if segment is None else round(-segment.offset_ms)
     return {**row, "offset_ms": offset}
 
 
+def video_path(sid: str) -> Path:
+    for path in sorted(session_dir(sid).glob("video.*")):
+        if path.suffix in {".mp4", ".webm"} and path.resolve() == path:
+            return path
+    raise HTTPException(404, "영상 파일이 없습니다.")
+
+
 @router.api_route("/recordings/{sid}/video", methods=["GET", "HEAD"])
 def recording_video(sid: str):
-    folder = session_dir(sid)
-    for path in sorted(folder.glob("video.*")):
-        if path.suffix in {".mp4", ".webm"} and path.resolve() == path:
-            return FileResponse(
-                path, media_type="video/" + path.suffix[1:], headers=HEADERS
-            )
-    raise HTTPException(404, "영상 파일이 없습니다.")
+    path = video_path(sid)
+    return FileResponse(path, media_type="video/" + path.suffix[1:], headers=HEADERS)
+
+
+@router.post("/recordings/{sid}/measure")
+def measure_recording(sid: str, moment: Moment):
+    """저장된 녹화에서 보인 인원과 체력. 큰 영상은 브라우저에서 한 장씩 꺼내면 너무 느리다."""
+    return measure(moment, video_images(video_path(sid), moment.decision_ms))
 
 
 @router.post("/recordings/{sid}/highlights", dependencies=ACT, status_code=202)

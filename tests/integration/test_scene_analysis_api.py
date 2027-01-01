@@ -78,6 +78,35 @@ def test_measure_needs_no_language_model(client, monkeypatch):
     )
 
 
+def test_recording_is_read_from_the_file(client, monkeypatch, tmp_path):
+    """장면 시각에 맞는 화면을 꺼내는지 확인한다."""
+    path = tmp_path / "recordings" / "rec_x" / "video.mp4"
+    path.parent.mkdir(parents=True)
+    (path.parent / "session.json").write_text("{}", encoding="utf-8")
+    out = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"mp4v"), 10, (640, 360))
+    for i in range(200):
+        out.write(np.full((360, 640, 3), i, np.uint8))
+    out.release()
+    got = list(clip_coach.video_images(path, 10_000))
+    assert [t for t, _ in got] == list(range(4_000, 14_001, 500))
+    video, frames = cv2.VideoCapture(str(path)), []
+    while (read := video.read())[0]:
+        frames.append(read[1])
+    for at_ms, image in got:  # 초당 10장이므로 100ms 마다 한 장
+        assert np.array_equal(image, frames[at_ms // 100])
+    # 영상 앞과 끝에서는 있는 화면만 준다
+    assert clip_coach.video_images(path, 1_000).__next__()[0] == 0
+    assert list(clip_coach.video_images(path, 19_000))[-1][0] == 19_500
+
+    monkeypatch.setenv("ARTIFACT_ROOT", str(tmp_path))
+    url = "/studio/recordings/{}/measure"
+    ask = {"decision_ms": 10_000, "view": "live", "team": None}
+    data = client.post(url.format("rec_x"), json=ask).json()
+    assert data["values"]["count"] == {"ours": 1, "theirs": 2}
+    assert len(data["units"]) == 3
+    assert client.post(url.format("rec_none"), json=ask).status_code == 404
+
+
 def test_rejects_bad_requests(client):
     bad = [{"at_ms": 1, "jpeg": "A" * 200}]
     for change in ({"team": None}, {"view": "x"}, {"shots": bad}, {"shots": []}):

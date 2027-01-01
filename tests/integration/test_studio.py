@@ -145,14 +145,46 @@ def test_game_end_is_noticed_with_the_browser_closed(lab, monkeypatch):
         time.sleep(0.01)
     fake.recording = False
     time.sleep(0.1)
-    assert s.live == SID  # 잃어버리지 않고 기다린다
+    assert s.waiting == [SID]  # 잃어버리지 않고 기다린다
     s.job = {"phase": "done"}
     for _ in range(300):
         if s.job.get("kind") == "play" and not s.busy:
             break
         time.sleep(0.01)
-    assert s.job["session_id"] == SID and s.job["highlights"] and s.live is None
+    assert s.job["session_id"] == SID and s.job["highlights"] and not s.waiting
     s.closed.set()
+
+
+def test_next_game_does_not_drop_the_previous_one(lab):
+    client, fake, root = lab
+    own_game(root)
+    s = studio.studio_of(client.app)
+
+    def notice(recording, sid):
+        s.notice({"recording": recording, "session_id": sid}, {})
+
+    notice(True, SID)
+    notice(True, "rec_next")  # 확인하는 사이에 다음 판이 시작됐다
+    assert s.waiting == [SID] and s.live == "rec_next" and not s.busy
+    fake.recording = True  # 끝난 판을 처리하려는 순간 다음 판을 찍고 있으면 기다린다
+    s.waiting, s.live = [], None
+    s.begin(lambda: s.highlight(SID, "아리"), phase="highlight")
+    time.sleep(0.1)
+    assert s.busy and "기다리는" in s.job["step"]
+    fake.recording = False
+    assert finished(client)["highlights"]
+
+
+def test_deaths_come_from_the_recording(lab):
+    client, fake, root = lab
+    folder, _ = own_game(root)
+    fake.on = False
+    link = {"match_id": "KR_9", "champion": "오공", "map_id": 12}
+    (folder / studio.LINK_FILE).write_text(json.dumps(link), encoding="utf-8")
+    data = client.get(f"/studio/recordings/{SID}/deaths").json()
+    assert data["champion"] == "오공" and data["map_id"] == 12
+    assert isinstance(data["deaths"], list)
+    assert client.get("/studio/recordings/rec_none/deaths").status_code == 404
 
 
 def test_works_without_the_recorder(lab):

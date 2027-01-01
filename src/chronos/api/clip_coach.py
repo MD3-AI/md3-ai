@@ -9,6 +9,7 @@
 import base64
 import binascii
 import os
+from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from functools import lru_cache
 from pathlib import Path
@@ -141,11 +142,16 @@ class Shot(BaseModel):
     jpeg: Annotated[str, Field(min_length=100, max_length=2_000_000)]
 
 
-class ClipMoment(BaseModel):
+class Moment(BaseModel):
+    """영상 시각과 어떤 화면인지. 저장된 녹화는 서버가 화면을 직접 꺼낸다."""
+
     model_config = ConfigDict(extra="forbid", strict=True)
     decision_ms: int = Field(ge=0, le=86_400_000)
     view: Literal["live", "team", "all", "unknown"]
     team: Literal["blue", "red"] | None = None
+
+
+class ClipMoment(Moment):
     shots: list[Shot] = Field(min_length=1, max_length=24)
 
 
@@ -186,8 +192,10 @@ def one_at_a_time():
         slot.release()
 
 
-def read_moment(moment: ClipMoment) -> tuple[ClipFacts, dict]:
-    """화면 여러 장을 재서 사실 목록과 응답에 담을 값을 만든다. 언어 모델은 쓰지 않는다."""
+def read_moment(
+    moment: Moment, images: Iterable[tuple[int, np.ndarray]]
+) -> tuple[ClipFacts, dict]:
+    """(영상 시각, 화면) 여러 장을 시각 순으로 받아 재서 사실 목록과 응답에 담을 값을 만든다. 언어 모델은 쓰지 않는다."""
     mode = VIEWS[moment.view]
     if mode is not CaptureMode.POV_RECORDING and moment.team is None:
         raise HTTPException(422, "리플레이 화면은 우리 팀 색을 골라야 합니다.")
@@ -197,11 +205,10 @@ def read_moment(moment: ClipMoment) -> tuple[ClipFacts, dict]:
         raise HTTPException(503, "체력바 모델 파일을 열 수 없습니다.") from exc
     shots: list[Snapshot] = []
     units: list[dict] = []
-    for s in sorted(moment.shots, key=lambda s: s.at_ms):
-        image = decode(s.jpeg)
-        shot = snapshot(s.at_ms, image, detector, mode, moment.team)
+    for at_ms, image in images:
+        shot = snapshot(at_ms, image, detector, mode, moment.team)
         shots.append(shot)
-        if s.at_ms == moment.decision_ms:
+        if at_ms == moment.decision_ms:
             units = placed_units(shot, image)
     facts = build_clip_facts(
         [s for s in shots if s.at_ms <= moment.decision_ms],
@@ -238,11 +245,39 @@ def placed_units(shot: Snapshot, image: np.ndarray) -> list[dict]:
     ]
 
 
+def sent_images(moment: ClipMoment) -> Iterator[tuple[int, np.ndarray]]:
+    for s in sorted(moment.shots, key=lambda s: s.at_ms):
+        yield s.at_ms, decode(s.jpeg)
+
+
+def video_images(path: Path, decision_ms: int) -> Iterator[tuple[int, np.ndarray]]:
+    """판단 6초 전부터 4초 뒤까지 0.5초 간격. 한 번만 이동하고 이어서 읽는다."""
+    wanted = [t for k in range(-12, 9) if (t := decision_ms + k * 500) >= 0]
+    video = cv2.VideoCapture(str(path))
+    try:
+        video.set(cv2.CAP_PROP_POS_MSEC, max(0, wanted[0] - 200))
+        for at_ms in wanted:
+            while True:
+                if not video.grab():
+                    return  # 영상 끝
+                if video.get(cv2.CAP_PROP_POS_MSEC) >= at_ms - 1:
+                    break
+            ok, image = video.retrieve()
+            if ok:
+                yield at_ms, image
+    finally:
+        video.release()
+
+
 @router.post("/coach/measure")
 def measure_clip(moment: ClipMoment):
     """보인 인원과 체력만 잰다. 언어 모델이 없어도 된다."""
+    return measure(moment, sent_images(moment))
+
+
+def measure(moment: Moment, images: Iterable[tuple[int, np.ndarray]]) -> dict:
     with one_at_a_time():
-        facts, seen = read_moment(moment)
+        facts, seen = read_moment(moment, images)
         values = {
             e.evidence_id: {k: v for k, v in e.payload.items() if k != "text"}
             for e in facts.evidence
@@ -253,7 +288,7 @@ def measure_clip(moment: ClipMoment):
 @router.post("/coach/analyze")
 def analyze_clip(moment: ClipMoment):
     with one_at_a_time():
-        facts, seen = read_moment(moment)
+        facts, seen = read_moment(moment, sent_images(moment))
         try:
             llm = scene_model()
         except ValueError as exc:

@@ -172,6 +172,7 @@ td .note{display:block}
 .sides strong{display:block;font-size:21px;font-weight:800;color:var(--text)}
 .alt{padding:14px 0;border-bottom:1px solid var(--line)}
 .alt strong{font-size:17px}
+#patterns{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:4px 28px}#patterns h3{grid-column:1/-1;margin:0}#patterns .alt{padding:8px 0;border:0}
 #offset{width:96px;height:44px}
 @media(max-width:600px){#landing{padding-bottom:0}.screen{padding:0 18px 32px}#drop{padding:22px 20px}#timeline{padding:14px 26px 18px}.screen>header,.hero,.band{margin-inline:-18px;padding-inline:18px}.screen>header{padding-block:8px}.hero{padding-bottom:88px}.band{padding-block:48px}.verdict{padding:24px 20px}#heroStop{right:18px}}
 </style>
@@ -304,6 +305,7 @@ td .note{display:block}
   <div style="flex:999 1 560px;min-width:0"><p id="kicker" style="color:var(--accent);font-weight:700;margin-bottom:6px"></p><h1 tabindex="-1" id="headline"></h1><p class="soft" id="lead" role="status" style="margin-top:8px;font-size:17px"></p></div>
   <button class="btn main" id="showKey" type="button" hidden></button>
  </section>
+ <section class="seen" id="patterns" aria-label="이번 판에서 되풀이된 점" hidden></section>
  <div class="cols">
   <main class="stack">
    <div class="scene" id="stage">
@@ -327,7 +329,7 @@ td .note{display:block}
  </div>
 </section>
 
-<div id="jobBar" class="row" role="status" hidden><div><strong id="jobTitle"></strong><span class="note" id="jobStep"></span></div><div class="group" style="gap:8px"><button class="btn small main" id="jobOpen" type="button" hidden>판정 보기</button><button class="btn small" id="jobClose" type="button" hidden>닫기</button></div></div>
+<div id="jobBar" class="row" role="status" hidden><div><strong id="jobTitle"></strong><span class="note" id="jobStep"></span></div><div class="group" style="gap:8px"><button class="btn small main" id="jobOpen" type="button" hidden>분석 보기</button><button class="btn small" id="jobClose" type="button" hidden>닫기</button></div></div>
 
 <dialog id="ask" aria-labelledby="askTitle"><h2 id="askTitle" style="font-size:24px;margin-bottom:10px"></h2><p class="soft" id="askText"></p><form method="dialog" class="group" style="gap:10px;margin-top:22px"><button class="btn main" value="yes">녹화 시작</button><button class="btn" value="no">취소</button></form></dialog>
 
@@ -554,12 +556,14 @@ async function captureShots(at,turn){
 async function readMoment(at,tell){
  // 도중에 다른 장면이나 영상을 고르면 아무것도 돌려주지 않는다
  const turn=readTurn,view=$('readView').value,team=view==='live'?null:$('readTeam').value;
- tell('앞뒤 화면을 모으고 있습니다.');
- const shots=await captureShots(at,turn);if(!shots)return null;
+ // 저장된 녹화는 서버가 파일에서 바로 읽는다. 직접 고른 영상만 브라우저에서 화면을 모은다
+ const rec=state.view.rec,saved=rec&&$('movie').currentSrc.endsWith('/studio/recordings/'+rec.id+'/video');let shots=null;
+ if(!saved){tell('앞뒤 화면을 모으고 있습니다.');shots=await captureShots(at,turn);if(!shots)return null}
  tell('체력바를 찾고 있습니다.');
  // 서버는 한 번에 하나만 재므로 앞서 보낸 것이 끝나기를 기다린다
  await measuring;if(turn!==readTurn)return null;
- const job=api('/coach/measure',{decision_ms:Math.round(at*1000),view,team,shots});
+ const ask={decision_ms:Math.round(at*1000),view,team};
+ const job=saved?api('/studio/recordings/'+rec.id+'/measure',ask):api('/coach/measure',{...ask,shots});
  measuring=job.catch(()=>{});
  const data=await job;
  return turn===readTurn?data:null
@@ -638,7 +642,7 @@ addEventListener('resize',drawBoxes);
 
 /* 분석 화면. view 하나로 예시와 실제 경기를 같은 틀에 그린다.
    scene: {ms, seekMs, kind, name, title, what, us, them, alts:[{do,when,pro,con,evidence}], limit} */
-const kinds={fix:['내 잘못','var(--accent)'],good:['잘한 교전','var(--us)'],away:['내가 없던 교전','var(--away)'],check:['다시 볼 장면','var(--accent)'],
+const kinds={death:['죽은 장면','var(--them)'],fix:['내 잘못','var(--accent)'],good:['잘한 교전','var(--us)'],away:['내가 없던 교전','var(--away)'],check:['다시 볼 장면','var(--accent)'],
  win:['이득 본 교전','var(--us)'],lose:['손해 본 교전','var(--accent)'],even:['주고받은 교전','var(--away)']};
 function setView(view){
  closeVideo();state.view=view;
@@ -650,6 +654,8 @@ function setView(view){
  $('stage').querySelectorAll('.unit,svg').forEach(n=>n.remove());
  $('stageTag').hidden=true;$('advice').hidden=true;$('advice').replaceChildren();
  $('marks').replaceChildren();$('timeline').hidden=!view.scenes.length;
+ const again=view.patterns||[];$('patterns').hidden=!again.length;
+ $('patterns').replaceChildren(el('h3','이번 판에서 되풀이된 점'),...again.map(p=>{const d=el('div','','alt');d.append(el('strong',p.text),el('p',p.do,'soft'));return d}));
  const key=view.scenes.findIndex(s=>s===view.key);
  $('showKey').hidden=key<0;
  if(key>=0){$('showKey').textContent=clock(view.key.ms)+' 장면 보기';$('showKey').onclick=()=>{pickScene(state.view.scenes.indexOf(view.key));$('stage').scrollIntoView({block:'center',behavior:'smooth'})}}
@@ -683,7 +689,7 @@ function pickScene(i,move=true){
  const seen=el('div','','seen');seen.append(el('h3',s.seenTitle||'그때 화면에 보인 것'));
  if(s.us||s.them){
   const sides=el('div','','sides');
-  for(const [name,value,color] of [[s.usName||'우리 팀',s.us,'--us'],['상대 팀',s.them,'--them']]){const d=el('div',name);d.style.color='var('+color+')';d.append(el('strong',value||'미확인'));sides.append(d)}
+  for(const [name,value,color] of [[s.usName||'우리 팀',s.us,'--us'],[s.themName||'상대 팀',s.them,'--them']]){const d=el('div',name);d.style.color='var('+color+')';d.append(el('strong',value||'미확인'));sides.append(d)}
   seen.append(sides)
  }else seen.append(el('p','경기 기록에는 그때 화면에 보인 인원과 체력이 없습니다.','soft'));
  const readBox=el('div');readBox.id='sceneRead';
@@ -730,6 +736,19 @@ function fightView(data,champion){
  return {side,scenes:top,top,every:scenes.length>8?scenes:null,key,kicker:'이 판의 교전 판정',
   headline:!scenes.length?'교전 기록이 없습니다':lost.length?me+' 팀, 교전 '+scenes.length+'번 중 '+lost.length+'번 손해 봤습니다':'손해 본 교전이 없습니다',
   lead:!key?'이 경기에는 판정할 교전이 없습니다.':lost.length?clock(key.ms)+' '+key.name+'부터 보세요. '+key.title+'입니다.':'가장 컸던 교전은 '+clock(key.ms)+' '+key.name+'입니다.'}
+}
+
+/* 죽은 장면(/studio/recordings/{id}/deaths): 교전 판정이 안 되는 칼바람 같은 판에서 쓴다. 게임 기록만 본다. */
+function deathView(data){
+ const me=data.champion,scenes=data.deaths.map((d,i)=>({
+  ms:d.ms,seekMs:Math.max(0,d.ms-15000),readMs:d.decision_ms,readTitle:'죽기 4초 전 화면 (영상에서 추정)',kind:'death',name:(i+1)+'번째 죽음',
+  title:(d.killer?d.killer+'에게':'챔피언이 아닌 것에')+' 죽었습니다',what:clock(d.ms)+', '+(i+1)+'번째 죽음. '+(d.helpers?'상대 '+(d.helpers+1)+'명이 함께 잡았습니다.':'한 명에게 당했습니다.'),
+  seenTitle:'죽기 4초 전 (게임 기록)',usName:me+' 체력',us:d.hp==null?'':d.hp+'%',themName:'직전에 먼저 죽은 아군',them:d.fallen_allies.length+'명',
+  alts:d.advice,noAlts:'기록에서 따로 짚을 점을 찾지 못했습니다. 영상으로 확인해 보세요.',
+  limit:'체력과 처치는 게임 기록이고, 짚어 볼 점은 정해 둔 규칙으로 고른 것입니다. 일부러 죽은 것인지는 알 수 없고, 다르게 했을 때의 결과도 확인할 수 없습니다.'}));
+ const key=[...scenes].sort((a,b)=>b.alts.length-a.alts.length||parseInt(a.us||100)-parseInt(b.us||100))[0];
+ return {scenes,key,kicker:'이 판에서 죽은 장면',headline:scenes.length?me+', '+scenes.length+'번 죽었습니다':'죽은 장면이 없습니다',
+  lead:key?clock(key.ms)+' 장면부터 보세요. 장면을 고르면 죽기 4초 전에 멈춰 그때 화면을 읽습니다.':'이 녹화에는 죽은 기록이 없습니다.'}
 }
 
 /* 실제 경기: 교전 판정을 먼저 쓰고, 판정할 수 없는 경기면 장면 복기를 보여 준다. */
@@ -838,7 +857,7 @@ function drawRecorder(){
   box.replaceChildren(...parts)
  }
 }
-const jobTitle=j=>j.phase==='record'?'리플레이를 녹화하고 있습니다':j.phase==='highlight'?'하이라이트를 만들고 있습니다':j.phase==='failed'?'끝내지 못했습니다':j.highlights===false?'녹화를 저장했습니다. 하이라이트로 만들 장면은 없었습니다':'판정과 하이라이트가 준비됐습니다';
+const jobTitle=j=>j.phase==='record'?'리플레이를 녹화하고 있습니다':j.phase==='highlight'?'하이라이트를 만들고 있습니다':j.phase==='failed'?'끝내지 못했습니다':j.highlights===false?'녹화를 저장했습니다. 하이라이트로 만들 장면은 없었습니다':'분석과 하이라이트가 준비됐습니다';
 function drawJob(){
  const j=studio.job;$('jobBar').hidden=!j||j.started_at===closedJob;if(!j)return;
  const busy=working(j);
@@ -917,10 +936,12 @@ async function openSaved(id){
  if(turn!==viewTurn)return;
  const base={...view,facts:[rec.kind==='replay'?'리플레이 녹화':'직접 플레이',rec.champion,Math.round(rec.duration_s/60)+'분'].filter(Boolean),durationMs:rec.duration_s*1000,headline:'영상을 열었습니다'};
  let found={lead:'어느 경기인지 찾지 못해 영상만 엽니다. 롤 클라이언트를 켜 두면 자동으로 찾습니다.'};
+ const fell=await api('/studio/recordings/'+id+'/deaths').catch(()=>null);
  if(rec.match_id&&rec.champion)try{found=fightView(await api('/matches/'+encodeURIComponent(rec.match_id)+'/fights'),rec.champion)}
  catch(e){found={lead:'교전 판정을 불러오지 못해 영상만 엽니다. ('+e.message+')'}}
+ if(!found.scenes&&fell)found=deathView(fell);
  if(turn!==viewTurn)return;
- setView({...base,...found});attach(rec)
+ setView({...base,...found,patterns:fell?.patterns});attach(rec)
 }
 /* 하이라이트 */
 function drawHighlights(){
