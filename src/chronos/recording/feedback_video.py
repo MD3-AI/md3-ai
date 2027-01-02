@@ -39,6 +39,7 @@ from chronos.recording.canvas import (
     shade,
 )
 from chronos.recording.death_scenes import LOW_HP
+from chronos.recording.effects import add_sound_at, hit, whoosh
 from chronos.recording.ffmpeg_capture import find_ffmpeg
 from chronos.recording.highlights import ART_DIR, OUT_DIR
 from chronos.recording.timeline import SessionTimeline
@@ -197,6 +198,46 @@ def _ending(p: Painter, review: dict[str, Any]) -> Iterator[np.ndarray]:
         yield base.copy()
 
 
+def calm_track(seconds: float) -> np.ndarray:
+    """소리 없는 녹화에 까는 잔잔한 배경음. 낮은 화음과 느린 북만 쓴다."""
+    out = np.zeros((int(seconds * RATE), 2), np.float32)
+    chords = ((110, 165, 220), (87.3, 131, 220), (131, 165, 196), (98, 123.5, 147))
+    step = 3.43  # 느린 북 네 번
+    t = np.arange(int((step + 1.2) * RATE)) / RATE
+    shape = np.minimum(1, np.minimum(t / 1.2, (t[-1] - t) / 1.2))
+    pads = []
+    for chord in chords:
+        sides = [
+            sum(
+                np.sin(2 * np.pi * hz * k * t) + 0.3 * np.sin(4 * np.pi * hz * k * t)
+                for hz in chord
+            )
+            for k in (0.998, 1.002)  # 좌우를 조금 다르게 해 넓게 들리게
+        ]
+        pads.append((np.stack(sides, axis=1) * shape[:, None] * 0.05).astype(np.float32))  # fmt: skip
+    for i in range(int(seconds / step) + 1):
+        add_sound_at(out, i * step, pads[i % 4])
+        for k in range(4):
+            add_sound_at(out, i * step + k * step / 4, hit(0) * 0.16)
+    fade = min(len(out), 2 * RATE)
+    out[-fade:] *= np.linspace(1, 0, fade)[:, None]
+    return out
+
+
+def make_sound(frames: int, heard, marks) -> np.ndarray:
+    """게임 소리가 있으면 그것만, 없으면 배경음에 장면이 바뀌는 소리를 얹는다."""
+    if heard:
+        track = np.zeros((frames * RATE // FPS, 2), np.float32)
+        for at, sound in heard:
+            add_sound_at(track, at / FPS, sound)
+        return track
+    track = calm_track(frames / FPS)
+    for at, kind in marks:
+        sound = whoosh() * 0.5 if kind == "상황" else hit(1) * (0.5 if kind == "멈춤" else 0.8)  # fmt: skip
+        add_sound_at(track, at / FPS, sound)
+    return np.tanh(track)
+
+
 def render(
     video: Path,
     review: dict[str, Any],
@@ -221,6 +262,7 @@ def render(
     out_dir.mkdir(parents=True, exist_ok=True)
     p, me = Painter(Letters(ffmpeg), art), review["champion"]
     sounds: list[tuple[int, np.ndarray]] = []
+    marks: list[tuple[int, str]] = []
     raw, frames = out_dir / "feedback_raw.mp4", 0
 
     def scene(d, stop: int, end: int, number: str) -> Iterator[np.ndarray]:
@@ -231,7 +273,9 @@ def render(
             heard = read_sound(ffmpeg, video, a, b - a)
             if heard is not None:
                 sounds.append((w.frames, heard))
-            f = None
+            if tag == "상황":
+                marks.append((w.frames, tag))
+            f, dead = None, False
             for n, f in enumerate(read_frames(ffmpeg, video, a, b - a)):
                 t = a + n * 1000 / FPS
                 if hands:
@@ -242,11 +286,15 @@ def render(
                 elif t < end:
                     text = "판단 뒤에 일어난 일"
                 else:
+                    if not dead:
+                        marks.append((w.frames, tag))
+                        dead = True
                     helped = f" (도운 상대 {d['helpers']}명)" if d["helpers"] else ""
                     text = f"{d['killer'] or '상대'}에게 죽음{helped}"
                 p.header(f, number, text, tag, color)
                 yield f
             if tag == "상황" and f is not None:
+                marks.append((w.frames, "멈춤"))
                 still = next(read_frames(ffmpeg, video, stop, 200), None)
                 yield from _pause(p, f if still is None else still, d, number, units)
 
@@ -265,13 +313,7 @@ def render(
                 write(scene(d, stop, end, f"{i} / {len(scenes)}"))
             write(_ending(p, review))
             frames = w.frames
-        track = None
-        if sounds:
-            track = np.zeros((frames * RATE // FPS, 2), np.float32)
-            for at, s in sounds:
-                a = at * RATE // FPS
-                s = s[: len(track) - a]
-                track[a : a + len(s)] += s
+        track = make_sound(frames, sounds, marks)
         join(ffmpeg, [raw], track, out_dir / FILE)
     finally:
         raw.unlink(missing_ok=True)

@@ -14,15 +14,17 @@ from __future__ import annotations
 
 import argparse
 import json
+import zlib
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from chronos.paths import artifact_root
-from chronos.recording import effects
-from chronos.recording.canvas import ChampionArt, Hands
+from chronos.recording import effects, music
+from chronos.recording.canvas import ChampionArt, Hands, Letters, read_frames
 from chronos.recording.ffmpeg_capture import find_ffmpeg
+from chronos.recording.nametags import Look, NameTags, dead_spans, name_tags
 from chronos.recording.session_format import GAME_EVENTS_FILE, iter_jsonl
 from chronos.recording.timeline import SessionTimeline
 
@@ -32,8 +34,7 @@ ART_DIR = "champion_art"  # 내려받은 챔피언 그림. 이 PC 에만 둔다
 MERGE_GAP_MS = 15_000
 OBJECTIVE_GAP_MS = 20_000
 BEFORE_MS, AFTER_MS = 8_000, 4_000
-# 영상에는 내가 잡거나 도운 순간 둘레만 남긴다
-CUT_BEFORE_MS, CUT_AFTER_MS, CUT_JOIN_MS = 4_200, 2_000, 2_000
+LEARN_EVERY_S = 3  # 닉네임을 익히려고 경기 전체에서 화면을 뽑는 간격
 PEOPLE_MIN = 3
 OBJECTIVES = {"DragonKill": "용", "BaronKill": "바론"}
 TIMELINE_OBJECTIVES = {"DRAGON": "용", "BARON_NASHOR": "바론"}
@@ -180,29 +181,15 @@ def best_last(items: list[Highlight]) -> list[Highlight]:
     return [h for h in items if h is not best] + [best]
 
 
-def cuts(times_ms: Iterable[int]) -> list[tuple[int, int]]:
-    """처치 시각들 → 보여 줄 구간. 가까우면 한 구간으로 잇고, 멀면 사이를 건너뛴다."""
-    out: list[tuple[int, int]] = []
-    for t in sorted(times_ms):
-        a, b = max(0, t - CUT_BEFORE_MS), t + CUT_AFTER_MS
-        if out and a - out[-1][1] <= CUT_JOIN_MS:
-            out[-1] = (out[-1][0], b)
-        else:
-            out.append((a, b))
-    return out
-
-
-def to_scene(h: Highlight, line: SessionTimeline) -> effects.Scene | None:
-    """교전 하나 → 영상 시각으로 바꾼 장면. 내가 잡거나 도운 처치만 쓴다."""
+def to_moment(h: Highlight, line: SessionTimeline, order: Mapping[int, int], *, helped: bool) -> effects.Moment | None:  # fmt: skip
+    """교전 하나 → 영상 시각으로 바꾼 내 처치들. helped 면 도운 처치를 쓴다."""
     kills = []
     for k in h.kills:
-        at = line.video_ms(k.time_ms)
-        if at is not None and (k.killer == h.me or h.me in k.assists):
-            mine = k.killer == h.me
-            kills.append(effects.Kill(at, k.killer or "", k.victim or "", mine))
-    if not kills:
-        return None
-    return effects.Scene(tuple(cuts(k.at_ms for k in kills)), h.title, tuple(kills))
+        if (h.me in k.assists) if helped else (k.killer == h.me):
+            at = line.video_ms(k.time_ms)
+            if at is not None:
+                kills.append(effects.Kill(at, k.victim or "", order.get(k.time_ms, 0)))
+    return effects.Moment(tuple(kills)) if kills else None
 
 
 def game_stats(kills: Iterable[NamedKill], me: str) -> list[tuple[str, str]]:
@@ -216,6 +203,64 @@ def game_stats(kills: Iterable[NamedKill], me: str) -> list[tuple[str, str]]:
     return out
 
 
+def learn_tags(
+    session_dir: Path,
+    video: Path,
+    line: SessionTimeline,
+    me: str,
+    look: Look,
+    letters: Letters,
+    ffmpeg: str,
+    wait: Callable[[], None] = lambda: None,
+) -> NameTags:
+    """경기 전체를 훑어 이름표마다 어느 챔피언인지 알아낸다."""
+    teams: dict[str, set[str]] = {}
+    kills, states = [], []
+    for _, r in iter_jsonl(session_dir / GAME_EVENTS_FILE):
+        if r.get("kind") == "player_state":
+            at = int(r["t_ms"]) - line.video_start_t_ms
+            people = r.get("players") or []
+            for p in people:
+                if p.get("team") and p.get("champion"):
+                    teams.setdefault(p["team"], set()).add(p["champion"])
+            dead = {p["champion"]: p.get("respawn_timer_s") or 0.0 for p in people if p.get("is_dead")}  # fmt: skip
+            states.append((at, dead))
+        elif r.get("event_name") == "ChampionKill" and r.get("event_time_ms") is not None:  # fmt: skip
+            who = ((r.get("payload") or {}).get("victim") or {}).get("champion")
+            at = line.video_ms(int(r["event_time_ms"]))
+            if who and at is not None:
+                kills.append((at, who))
+    tags = NameTags(look, letters, me)
+    ours = next((t for t, people in teams.items() if me in people), None)
+    if ours is None or len(teams) != 2:
+        return tags  # 편을 모르면 이름을 정하지 않고 모두 가린다
+
+    def frames():
+        source = read_frames(ffmpeg, video, 0, 3 * 3_600_000, 1 / LEARN_EVERY_S, rough=True)  # fmt: skip
+        for n, f in enumerate(source):
+            wait()
+            at = n * LEARN_EVERY_S * 1000
+            if line.game_ms(at) is not None:
+                yield at, f
+
+    tags.learn(frames())
+    sides = {"us": sorted(teams.pop(ours)), "them": sorted(next(iter(teams.values())))}
+    name_tags(tags.tags, sides, dead_spans(kills, states), me)
+    return tags
+
+
+def default_look() -> Look | None:
+    """학습한 체력바 모델. 모델 파일이 없으면 None (닉네임을 바꾸지 않는다)."""
+    from chronos.api.clip_coach import VIEWS, bar_detector, placed_units
+    from chronos.features.clip_facts import snapshot
+    from chronos.vision.onnx_health_bars import OnnxScreenBarDetector
+
+    detector = bar_detector()
+    if not isinstance(detector, OnnxScreenBarDetector):
+        return None
+    return lambda f: placed_units(snapshot(0, f, detector, VIEWS["live"], None), f)
+
+
 def build(
     session_dir: Path,
     me: str,
@@ -225,49 +270,71 @@ def build(
     root: Path | None = None,
     on_step: Callable[[str], None] = lambda _m: None,
     wait: Callable[[], None] = lambda: None,
+    look: Look | None = None,
 ) -> tuple[Path | None, list[Highlight]]:
-    """frames 는 경기 타임라인 (리플레이 녹화의 용·바론 표시용, 없어도 됨)."""
+    """frames 는 경기 타임라인 (리플레이 녹화의 용·바론 표시용, 없어도 됨).
+
+    look: 화면에서 체력바를 찾는 함수. 있으면 닉네임을 챔피언 이름으로 바꾼다.
+    """
     kills, objectives, champions = read_moments(session_dir)
     if me not in champions:
         raise ValueError(f"'{me}' 이(가) 킬 기록에 없음. 가능한 챔피언: {', '.join(sorted(champions))}")  # fmt: skip
     if frames is not None:
         objectives = timeline_objectives(frames)
     line = SessionTimeline.load(session_dir)
-    picked, scenes = [], []
-    for h in best_last(pick_top(find_highlights(kills, objectives, me), top)):
-        scene = to_scene(h, line)
-        if scene is None:
-            continue  # 영상에 없는 구간
-        picked.append(h)
-        scenes.append(scene)
-    if not scenes:
+    mine = sorted(k.time_ms for k in kills if k.killer == me)
+    order = dict(zip(mine, effects.streaks(mine), strict=True))
+    found = find_highlights(kills, objectives, me)
+    # 내 처치가 있는 장면만 쓴다. 한 번도 없으면 도운 장면으로 만든다
+    helped = not any(h.my_kills for h in found)
+    picked, moments = [], []
+    for h in best_last(pick_top([h for h in found if helped or h.my_kills], top)):
+        moment = to_moment(h, line, order, helped=helped)
+        if moment is not None:
+            picked.append(h)
+            moments.append(moment)
+    if not moments:
         return None, []
-    if len(scenes) > 1:
-        scenes[-1] = replace(scenes[-1], best=True)
     ffmpeg = find_ffmpeg()
     if ffmpeg is None:
         raise RuntimeError("FFmpeg 를 찾지 못함")
     video = next(session_dir.glob("video.*"))
     home = root or artifact_root()
     out = home / OUT_DIR / session_dir.name
-    result = effects.render(
+    letters = Letters(ffmpeg)
+    song = None
+    if songs := music.find_songs(home):
+        on_step("노래의 박자를 찾는 중")
+        # 같은 판은 다시 만들어도 같은 노래가 나오게 한다
+        song = music.load_song(ffmpeg, songs[zlib.crc32(session_dir.name.encode()) % len(songs)])  # fmt: skip
+    tags = None
+    if look is not None:
+        on_step("닉네임을 챔피언 이름으로 바꿀 준비를 하는 중")
+        tags = learn_tags(session_dir, video, line, me, look, letters, ffmpeg, wait)
+    result, used = effects.render(
         video,
-        scenes,
+        moments,
         out,
         ffmpeg,
         on_step,
         me=me,
+        line="   ".join(f"{a} {b}" for a, b in game_stats(kills, me)),
+        song=song,
         hands=Hands.load(session_dir, line, video),
         art=ChampionArt(home / ART_DIR),
-        stats=game_stats(kills, me),
+        letters=letters,
+        tags=tags,
         wait=wait,
     )
+    picked = [picked[i] for i in used]
     rows = [
         {"file": f"clip_{i:02d}.mp4", "title": h.title, "start_game_ms": h.start_ms,
          "end_game_ms": h.end_ms, "score": h.score}
         for i, h in enumerate(picked, 1)
     ]  # fmt: skip
-    data = {"session_id": session_dir.name, "champion": me, "share_allowed": False, "clips": rows}  # fmt: skip
+    data = {"session_id": session_dir.name, "champion": me, "share_allowed": False, "clips": rows,
+            "music": song.title if song else None,
+            "names": {"replaced": sum(bool(t.name) for t in tags.tags), "unknown": sum(not t.name for t in tags.tags)} if tags else None}  # fmt: skip
     (out / "highlights.json").write_text(
         json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8"
     )
@@ -285,7 +352,7 @@ def main(argv: list[str] | None = None) -> int:
     frames = None
     if a.timeline:
         frames = json.loads(a.timeline.read_text(encoding="utf-8"))["frames"]
-    out, items = build(session_dir, a.me, top=a.top, frames=frames)
+    out, items = build(session_dir, a.me, top=a.top, frames=frames, look=default_look())
     for h in items:
         print(f"{h.title} (점수 {h.score})")
     print(out or "하이라이트로 고를 장면이 없음")

@@ -24,6 +24,7 @@ from typing import Any
 from chronos.recording.core import RecorderConfig, RecordingCore
 from chronos.recording.ffmpeg_capture import find_ffmpeg, pick_encoder
 from chronos.recording.inputs import LOL_WINDOW_TITLE
+from chronos.recording.quiet import Patience, full_screen
 from chronos.recording.session_format import RecordingSession
 from chronos.recording.supervisor import (
     AutoRecorder,
@@ -725,7 +726,8 @@ class RecorderService:
                     out, items = highlights.build(
                         d, champion, top=top, frames=self._timeline_frames(d),
                         root=self.store, on_step=lambda m: update(step=m),
-                        wait=self._wait_for_game,
+                        wait=Patience(self._playing, say=lambda m: update(step=m)),
+                        look=None if self.demo else highlights.default_look(),
                     )  # fmt: skip
                     update(state="done" if out else "empty", clips=len(items))
                     self.log(f"하이라이트 {sid}: 장면 {len(items)}개")
@@ -737,10 +739,9 @@ class RecorderService:
             self._hl_thread.start()
         return self.highlight_status()
 
-    def _wait_for_game(self) -> None:
-        """영상을 만드는 중에 게임이 시작되면 끝날 때까지 멈춰 있는다 (게임 끊김 방지)."""
-        while self.rec.recording:
-            time.sleep(1)
+    def _playing(self) -> bool:
+        """녹화 중이거나 다른 게임을 전체 화면으로 하고 있으면 영상 만들기를 멈춘다."""
+        return bool(self.rec.recording) or (not self.demo and full_screen())
 
     def _timeline_frames(self, d: Path) -> list[dict[str, Any]] | None:
         """리플레이 녹화에는 용·바론 이벤트가 없어 롤 클라이언트에서 채운다 (꺼져 있으면 생략)."""

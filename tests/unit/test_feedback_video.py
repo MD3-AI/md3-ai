@@ -3,9 +3,10 @@
 import shutil
 import subprocess
 
+import numpy as np
 import pytest
 
-from chronos.recording.feedback_video import facts, pick_deaths, render
+from chronos.recording.feedback_video import facts, make_sound, pick_deaths, render
 from chronos.recording.timeline import SessionTimeline
 
 ADVICE = {"do": "물러나기", "record": "", "when": "길이 있을 때", "pro": "살 수 있음", "con": "자리를 내줌"}  # fmt: skip
@@ -24,6 +25,17 @@ def test_scenes_with_more_evidence_come_first():
         "내 체력은 기록이 없어 모름",
         "직전에 먼저 쓰러진 아군: 팀",
     ]
+
+
+def test_film_always_has_sound():
+    quiet = make_sound(300, [], [(30, "상황"), (90, "멈춤"), (200, "실제 결과")])
+    assert quiet.shape == (480_000, 2) and 0.01 < np.abs(quiet).max() < 1
+    # 높은 소리(1kHz 위)는 거의 없어야 한다: 삐 하고 들리지 않게
+    power = np.abs(np.fft.rfft(quiet[:, 0])) ** 2
+    assert power[10_000:].sum() < 0.05 * power.sum()
+    # 게임 소리가 있으면 그것만 쓴다
+    real = make_sound(300, [(30, np.full((4800, 2), 0.2, np.float32))], [(90, "멈춤")])
+    assert np.count_nonzero(real[:, 0]) == 4800
 
 
 @pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="FFmpeg 없음")

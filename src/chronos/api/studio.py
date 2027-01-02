@@ -30,6 +30,7 @@ from chronos.preprocessing.scene_selection import find_champion, read_events
 from chronos.recording import feedback_video
 from chronos.recording.death_scenes import review_deaths
 from chronos.recording.highlights import OUT_DIR
+from chronos.recording.quiet import Patience, full_screen
 from chronos.recording.timeline import SessionTimeline
 
 log = logging.getLogger(__name__)
@@ -293,23 +294,17 @@ class Studio:
 
     def feedback(self, sid: str) -> bool:
         self._set(phase="feedback", session_id=sid, step="죽은 장면을 고르는 중")
-        folder, path, last = session_dir(sid), video_path(sid), 0.0
+        folder, path = session_dir(sid), video_path(sid)
         mode = read_json(folder / "session.json").get("capture_mode")
 
-        def wait() -> None:
-            """만드는 중에 다음 판이 시작되면 끝날 때까지 멈춘다."""
-            nonlocal last
-            if time.monotonic() - last < 3:
-                return
-            while True:
-                try:
-                    playing = panel("GET", "/status").get("recording")
-                except HTTPException:
-                    playing = False  # 녹화 프로그램이 꺼져 있다
-                last = time.monotonic()
-                if not playing:
-                    return
-                time.sleep(POLL_S)
+        def playing() -> bool:
+            """다음 판을 찍거나 다른 게임을 전체 화면으로 하는 중."""
+            try:
+                return full_screen() or bool(panel("GET", "/status").get("recording"))
+            except HTTPException:
+                return False  # 녹화 프로그램이 꺼져 있다
+
+        wait = Patience(playing, say=lambda text: self._set(step=text), nap_s=POLL_S)
 
         def look(at_ms: int) -> list[dict]:
             if mode != "pov_recording":

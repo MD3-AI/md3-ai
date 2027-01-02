@@ -3,22 +3,22 @@
 import json
 import shutil
 import subprocess
-from itertools import pairwise
 
+import numpy as np
 import pytest
 
-from chronos.recording.canvas import FPS, Hands
-from chronos.recording.effects import INTRO, OUTRO, Kill, Scene, plan, render, streaks
+from chronos.recording.canvas import Hands
+from chronos.recording.effects import FPS, Kill, Moment, arrange, render, streaks
 from chronos.recording.highlights import (
     NamedKill,
     best_last,
-    cuts,
     find_highlights,
     game_stats,
     pick_top,
     read_moments,
     timeline_objectives,
 )
+from chronos.recording.music import study
 
 
 def kill(s, killer, victim, *helpers):
@@ -63,25 +63,48 @@ def test_read_events_and_timeline(tmp_path):
     assert timeline_objectives([{"events": events}, {}]) == [(7, "용")]
 
 
-def test_effect_times():
+def test_kills_land_on_the_beat_and_best_on_the_drop():
     # 10초 안에 이어 잡으면 연속 킬, 끊기면 처음부터
     assert streaks([1000, 6000, 30_000, 31_000, 32_000]) == [1, 2, 1, 2, 3]
-    kills = (Kill(2000, "나", "적", True), Kill(3000, "팀", "적", False), Kill(5000, "나", "적", True))  # fmt: skip
-    shots, beats = plan(Scene(((0, 10_000),), "", kills))
-    assert [b.word for b in beats] == ["처치", "도움", "더블킬"]
-    assert beats[0].frame == pytest.approx(2 * FPS, abs=1)
-    assert len(shots) > 10 * FPS + 20  # 마지막 내 처치 둘레가 느려진 만큼 길다
-    gaps = [b[1] - a[1] for a, b in pairwise(shots)]
-    assert min(gaps) == pytest.approx(0.35 * 1000 / FPS, rel=1e-3)
-    assert gaps[0] == pytest.approx(max(gaps))
-    # 건너뛴 사이에 있는 처치는 표시하지 않는다
-    shots, beats = plan(Scene(((0, 1000), (4000, 5000)), "", (Kill(2000, "나", "적", True),)))  # fmt: skip
-    assert len(shots) == pytest.approx(2 * FPS, abs=2) and beats == []
+    beat = 60 / 140
+    one = Moment((Kill(50_000, "가"),))
+    best = Moment((Kill(90_000, "가"), Kill(92_000, "나", 2), Kill(99_000, "다", 3)))
+    edit = arrange([one, best], beat)
+    frames = np.concatenate([c.source for c in edit.cuts])
+    begin = edit.cuts[0].first
+    assert len(frames) == edit.frames - begin  # 빈틈 없이 이어진다
+    for at, kill in edit.hits:
+        assert abs(frames[at - begin] - kill.at_ms) < 25  # 처치가 제 화면에 온다
+        assert at == pytest.approx(round(at / (beat * FPS)) * beat * FPS, abs=0.6)
+    assert edit.drop_frame == edit.hits[1][0]  # 가장 잘한 장면의 첫 처치
+    assert len(edit.cuts) == 3  # 2초 차이는 잇고 7초 차이는 자른다
+    for cut in edit.cuts:
+        assert (np.diff(cut.source) > 0).all()  # 거꾸로 가지 않는다
+    # 처치 순간은 느리고 멀어지면 조금 빠르다
+    speed = np.diff(edit.cuts[0].source) * FPS / 1000
+    hit = edit.hits[0][0] - begin
+    assert speed[hit] < 0.5 and speed[0] > 1.1
 
 
-def test_cuts_keep_only_my_moments_and_best_goes_last():
-    assert cuts([10_000, 14_000, 40_000]) == [(5800, 16_000), (35_800, 42_000)]
-    assert cuts([1000]) == [(0, 3000)]
+def test_weak_scenes_go_when_the_song_is_short():
+    many = [Moment((Kill(t * 60_000, "가"),)) for t in range(1, 9)]
+    beat = 0.5
+    edit = arrange(many, beat, room_s=15)
+    assert edit.drop_frame / FPS <= 15 and len(edit.spans) < 8
+    assert edit.hits[-1][1] == many[-1].kills[0]  # 맨 끝(가장 잘한 장면)은 남는다
+
+
+def test_one_long_fight_still_fits_in_a_minute():
+    fight = Moment(tuple(Kill(100_000 + t * 9_000, str(t)) for t in range(30)))
+    edit = arrange([fight], 0.5)
+    assert 50 < edit.frames / FPS <= 60
+    assert edit.hits[-1][1] == fight.kills[-1]
+    # 노래가 일찍 터지는 것만으로는 처치를 빼지 않는다
+    short = Moment(fight.kills[:3])
+    assert len(arrange([short], 0.5, room_s=1).hits) == 3
+
+
+def test_best_goes_last_and_game_totals():
     kills = [
         kill(100, "나", "적1", "팀1"),
         kill(105, "나", "적2", "팀1"),
@@ -90,6 +113,19 @@ def test_cuts_keep_only_my_moments_and_best_goes_last():
     hs = find_highlights(kills, [], "나")
     assert [h.my_kills for h in best_last(hs)] == [0, 2] and best_last([]) == []
     assert game_stats(kills, "나") == [("처치", "2"), ("도움", "1"), ("최고 기록", "더블킬")]  # fmt: skip
+
+
+def test_song_beat_and_drop():
+    rng, beat = np.random.default_rng(0), 60 / 128
+    sound = rng.standard_normal((48_000 * 60, 2)).astype(np.float32) * 0.002
+    n = np.arange(2400)
+    for i in range(int(59 / beat)):
+        loud = 0.5 if i >= 64 else 0.05  # 64박 뒤에 터진다
+        a = int((0.21 + i * beat) * 48_000)
+        sound[a : a + 2400] += (rng.standard_normal(2400) * np.exp(-n / 400) * loud)[:, None]  # fmt: skip
+    song = study("t", sound)
+    assert 60 / song.beat_s == pytest.approx(128, abs=0.15)
+    assert song.drop_s == pytest.approx(0.21 + 64 * beat, abs=0.03)
 
 
 def test_mouse_uses_real_screen_pixels():
@@ -103,8 +139,6 @@ def test_mouse_uses_real_screen_pixels():
     assert hands.at(10) == (960, 540) and hands.at(-5) is None
     assert hands.at(9000) is None  # 오래된 위치는 쓰지 않는다
     assert hands.pressed(200) == {"Q"} and hands.pressed(500) == set()
-    import numpy as np
-
     frame = np.zeros((1080, 1920, 3), np.uint8)
     hands.draw(frame, 60)
     ys, xs = np.nonzero(frame.max(axis=2))
@@ -119,17 +153,18 @@ def test_cut_and_join_real_file(tmp_path, sound):
     subprocess.run(
         ["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=s=320x180:r=10:d=6",
          *tone, "-c:v", "libx264", str(src)], check=True)  # fmt: skip
-    scenes = [
-        Scene(((200, 2600),), "0:01 · 킬", (Kill(1400, "가", "나", True),)),
-        Scene(((3000, 4000), (4500, 5000)), "0:04 · 도움 1 : '용'", best=True),
+    moments = [
+        Moment((Kill(1400, "나"),)),
+        Moment((Kill(3000, "나"), Kill(4000, "다", 3))),
     ]
-    out = render(src, scenes, tmp_path / "out", "ffmpeg", me="가")
+    out, used = render(src, moments, tmp_path / "out", "ffmpeg", me="가")
+    assert used == [0, 1]
     assert sorted(p.name for p in out.parent.iterdir()) == ["clip_01.mp4", "clip_02.mp4", "highlights.mp4"]  # fmt: skip
     import cv2
 
     cap = cv2.VideoCapture(str(out))
-    length = INTRO + OUTRO + sum(len(plan(s)[0]) for s in scenes) / FPS
-    assert cap.get(cv2.CAP_PROP_FRAME_COUNT) == pytest.approx(length * FPS, abs=3)
+    frames = arrange(moments, 0.5).frames
+    assert cap.get(cv2.CAP_PROP_FRAME_COUNT) == pytest.approx(frames, abs=3)
     cap.release()
 
 
@@ -154,7 +189,7 @@ def test_web_makes_highlights_for_session(tmp_path, monkeypatch):
     )
     calls = []
 
-    def build(session, me, *, top, frames, root, on_step, wait):
+    def build(session, me, *, top, frames, root, on_step, wait, look):
         calls.append((session.name, me, top, frames))
         out = root / highlights.OUT_DIR / session.name
         out.mkdir(parents=True)

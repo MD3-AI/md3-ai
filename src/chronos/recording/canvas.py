@@ -38,6 +38,10 @@ FONTS = (
     "/usr/share/fonts/truetype/nanum/NanumGothicBold.ttf",
     "/usr/share/fonts/truetype/nanum/NanumGothic.ttf",
 )
+LATIN_FONTS = (
+    "C:/Windows/Fonts/bahnschrift.ttf",
+    "/mnt/c/Windows/Fonts/bahnschrift.ttf",
+)
 # 관제에서 돌릴 때 검은 창을 띄우지 않고, 게임보다 낮은 순위로 돌린다 (Windows)
 FLAGS = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(
     subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0
@@ -61,10 +65,20 @@ def run(cmd: Sequence[str], cwd: Path | None = None) -> bytes:
 
 # ------------------------------------------------------------------ 영상 읽고 쓰기
 def read_frames(
-    ffmpeg: str, video: Path, start_ms: float, length_ms: float, fps: int = FPS
+    ffmpeg: str,
+    video: Path,
+    start_ms: float,
+    length_ms: float,
+    fps: float = FPS,
+    *,
+    rough: bool = False,
 ) -> Iterator[np.ndarray]:
-    """start_ms 부터 일정한 간격의 화면. 영상이 먼저 끝나면 거기서 멈춘다."""
-    cmd = [ffmpeg, "-loglevel", "error", "-ss", f"{max(0, start_ms) / 1000:.3f}"]
+    """start_ms 부터 일정한 간격의 화면. 영상이 먼저 끝나면 거기서 멈춘다.
+
+    rough: 1초마다 있는 온전한 화면만 풀어 훨씬 빠르다. 시각이 1초까지 어긋날 수 있다.
+    """
+    cmd = [ffmpeg, "-loglevel", "error", *(["-skip_frame", "nokey"] if rough else [])]
+    cmd += ["-ss", f"{max(0, start_ms) / 1000:.3f}"]
     cmd += ["-t", f"{length_ms / 1000:.3f}", "-i", str(video), "-an"]
     cmd += ["-vf", f"fps={fps}:start_time=0,scale={W}:{H}:flags=bilinear,setsar=1"]
     cmd += ["-pix_fmt", "bgr24", "-f", "rawvideo", "-"]
@@ -87,11 +101,11 @@ def read_frames(
 class Writer:
     """그린 화면을 소리 없는 mp4 로 묶는다."""
 
-    def __init__(self, ffmpeg: str, path: Path) -> None:
+    def __init__(self, ffmpeg: str, path: Path, fps: int = FPS) -> None:
         cmd = [ffmpeg, "-y", "-loglevel", "error", "-f", "rawvideo"]
-        cmd += ["-pix_fmt", "bgr24", "-s", f"{W}x{H}", "-r", str(FPS), "-i", "-"]
+        cmd += ["-pix_fmt", "bgr24", "-s", f"{W}x{H}", "-r", str(fps), "-i", "-"]
         cmd += ["-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "19"]
-        cmd += ["-pix_fmt", "yuv420p", "-g", str(FPS * 2), str(path)]
+        cmd += ["-pix_fmt", "yuv420p", "-g", str(fps * 2), str(path)]
         self._log = tempfile.TemporaryFile()  # noqa: SIM115 - close() 에서 닫는다
         self._p = subprocess.Popen(
             cmd, stdin=subprocess.PIPE, stderr=self._log, creationflags=FLAGS
@@ -226,17 +240,18 @@ class Letters:
     def __init__(self, ffmpeg: str) -> None:
         self.ffmpeg = ffmpeg
         self.font = next((f for f in FONTS if os.path.isfile(f)), None)
+        self.latin = next((f for f in LATIN_FONTS if os.path.isfile(f)), self.font)
         self._made: dict[tuple, Any] = {}
 
-    def mask(self, text: str, size: int) -> np.ndarray:
+    def mask(self, text: str, size: int, latin: bool = False) -> np.ndarray:
         """여백을 잘라 낸 글자 모양 (0~255)."""
-        key = (text, size)
+        key = (text, size, latin)
         if key in self._made:
             return self._made[key]
         out = np.zeros((size, 1), np.uint8)
         if self.font and text.strip():
             w, h = int(size * (len(text) + 2)), int(size * 1.8)
-            font = self.font.replace(":", r"\:")
+            font = (self.latin if latin else self.font).replace(":", r"\:")
             draw = (
                 f"drawtext=fontfile='{font}':textfile=t.txt:expansion=none:"
                 f"fontsize={size}:fontcolor=white:x={size // 2}:y=(h-text_h)/2,format=gray"
@@ -266,12 +281,13 @@ class Letters:
         edge: int = 2,
         glow: Sequence[int] | None = None,
         lean: float = 0.0,
+        latin: bool = False,
     ) -> Sprite:
         """low: 아래쪽 색(세로로 번짐), edge: 테두리 두께, glow: 번지는 빛, lean: 기울기."""
-        key = (text, size, tuple(color), low and tuple(low), edge, glow and tuple(glow), lean)  # fmt: skip
+        key = (text, size, tuple(color), low and tuple(low), edge, glow and tuple(glow), lean, latin)  # fmt: skip
         if key in self._made:
             return self._made[key]
-        m = self.mask(text, size)
+        m = self.mask(text, size, latin)
         pad = edge + (size // 2 if glow else 4)
         m = cv2.copyMakeBorder(m, pad, pad, pad, pad, cv2.BORDER_CONSTANT, value=0)
         h, w = m.shape
@@ -438,7 +454,9 @@ class Hands:
         """누르고 있는 키. 짧게 누른 것도 보이게 조금 더 켜 둔다."""
         return {k for a, b, k in self.keys if a <= ms < max(b, a + hold)}
 
-    def draw(self, frame: np.ndarray, ms: float, tail: int = 420) -> None:
+    def draw(
+        self, frame: np.ndarray, ms: float, tail: int = 420, strength: float = 1.0
+    ) -> None:
         """마우스가 지나간 길(빛나는 꼬리)과 클릭한 자리(퍼지는 원)."""
         i, j = bisect_left(self.times, ms - tail), bisect_right(self.times, ms)
         path = list(zip(self.times[i:j], self.points[i:j], strict=True))
@@ -473,4 +491,7 @@ class Hands:
         small = cv2.resize(light, None, fx=0.25, fy=0.25, interpolation=cv2.INTER_AREA)
         soft = cv2.GaussianBlur(small, (0, 0), 3)
         soft = cv2.resize(soft, (light.shape[1], light.shape[0]))
-        add_light(frame, cv2.add(light, soft), x0, y0)
+        glow = cv2.add(light, soft)
+        if strength < 1:
+            glow = cv2.convertScaleAbs(glow, alpha=strength)
+        add_light(frame, glow, x0, y0)
